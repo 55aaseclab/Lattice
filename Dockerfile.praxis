@@ -22,9 +22,7 @@ COPY --chown=node:node package.json package-lock.json ./
 COPY --chown=node:node packages/runtime/package.json ./packages/runtime/
 COPY --chown=node:node packages/cli/package.json ./packages/cli/
 COPY --chown=node:node packages/cli/src/index.js ./packages/cli/src/
-COPY --chown=node:node praxis/packaging/prune-video-engines.mjs /opt/praxis/scripts/
-RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci --include=dev --no-audit --no-fund \
-    && node /opt/praxis/scripts/prune-video-engines.mjs /app
+RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci --include=dev --no-audit --no-fund
 COPY --chown=node:node packages/runtime/src/ ./packages/runtime/src/
 COPY --chown=node:node packages/runtime/themes/ ./packages/runtime/themes/
 COPY --chown=node:node packages/cli/src/ ./packages/cli/src/
@@ -44,7 +42,6 @@ RUN node /opt/praxis/scripts/build-slides-public.mjs \
     && ln -s /app/.lattice/runtime/workbench /app/dist-public-workbench \
     && ln -s /app/.lattice/runtime/business /app/dist-public-business \
     && ln -s dist-public-business /app/dist-business
-RUN node /opt/praxis/scripts/prune-video-engines.mjs /app
 COPY --chown=node:node praxis-provider.mjs ./
 ENV PORT=14666 HOME=/data/slides/home XDG_CACHE_HOME=/data/slides/cache LATTICE_CHROMIUM=/usr/bin/chromium LATTICE_TTS_CACHE=/data/slides/cache/kokoro LATTICE_PIPER_DIR=/data/slides/cache/piper
 EXPOSE 14666 4328

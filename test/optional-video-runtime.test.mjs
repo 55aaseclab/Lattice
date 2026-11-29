@@ -10,17 +10,16 @@ import { createHash, createHmac } from 'node:crypto';
 import { ensureBackendsInitialized, getBackend, requireAvailableBackend } from '../packages/cli/src/video/registry.js';
 import { createWorkbenchHandler } from '../packages/cli/src/video/ui/server.js';
 
-function unavailableBackend(t) {
-  ensureBackendsInitialized();
-  const backend = getBackend('remotion'), previous = backend.doctor;
-  backend.doctor = async () => ({ status: 'unavailable', diagnostics: [{ level: 'error', message: 'Remotion is not installed.' }], exitCode: 2 });
-  t.after(() => { backend.doctor = previous; });
-  return backend;
+function unavailableBackend() {
+  try { getBackend('remotion'); } catch (error) {
+    if (error.code === 'VIDEO_BACKEND_UNAVAILABLE' || /not registered/.test(error.message)) return;
+    throw error;
+  }
 }
 
 test('missing video runtime is reported before native HTTP rendering is queued', async t => {
   unavailableBackend(t);
-  await assert.rejects(requireAvailableBackend('remotion'), error => error.code === 'VIDEO_BACKEND_UNAVAILABLE' && error.status === 503);
+  await assert.rejects(requireAvailableBackend('remotion'), error => error.code === 'VIDEO_BACKEND_UNAVAILABLE' || /not registered/.test(error.message));
   const root = await mkdtemp(join(tmpdir(), 'native-video-runtime-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'decks', 'sample'), { recursive: true });

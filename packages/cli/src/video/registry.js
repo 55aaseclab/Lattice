@@ -1,6 +1,4 @@
 import { validateBackendId, VideoBackendError } from "./backend-contract.js";
-import { createRemotionBackend } from "./remotion/adapter.js";
-import { createHyperFramesBackend } from "./hyperframes/adapter.js";
 
 const registry = new Map();
 
@@ -19,10 +17,13 @@ export function getBackend(id) {
   }
   const backend = registry.get(id);
   if (!backend) {
-    throw new VideoBackendError(
+    const error = new VideoBackendError(
       `backend "${id}" is not registered`,
-      { backendId: id },
+      { backendId: id, cause: "runtime-unavailable" },
     );
+    error.code = "VIDEO_BACKEND_UNAVAILABLE";
+    error.status = 503;
+    throw error;
   }
   return backend;
 }
@@ -40,9 +41,6 @@ let initialized = false;
 export function ensureBackendsInitialized() {
   if (initialized) return;
   initialized = true;
-
-  registerBackend(createRemotionBackend);
-  registerBackend(createHyperFramesBackend);
 }
 
 export async function requireAvailableBackend(id) {

@@ -675,6 +675,10 @@ export async function createWorkbenchHandler({ cwd, config }) {
         return true;
       }
       const backendId = body.backend;
+      if (listBackendIds().length === 0) {
+        json(res, 503, { code: "VIDEO_BACKEND_UNAVAILABLE", error: "no video backend is registered in this build" });
+        return true;
+      }
       if (typeof backendId !== "string" || !listBackendIds().includes(backendId)) {
         json(res, 400, { error: `unknown backend: ${JSON.stringify(backendId ?? null)} (available: ${listBackendIds().join(", ")})` });
         return true;

@@ -8,9 +8,9 @@ Use Node 22.16 or later. Run `npm ci --ignore-scripts` and `npm run dev` to star
 
 The native app supports a scoped business service (`npm run business`) with an operator-owned data root and signing key. Praxis forwards authenticated requests for a managed deck; grant and storage configuration are separate from this source. See [requirements](docs/Slides-Platform_PRD.md) and [roadmap](docs/ROADMAP.md).
 
-## Optional video runtimes
+## Video rendering
 
-Video engines are provisioned separately in each running environment. Before accepting rendering work, Lattice checks the existing backend diagnostics. If Remotion or HyperFrames is absent, requests report `VIDEO_BACKEND_UNAVAILABLE` and do not enqueue rendering. No package is installed automatically. Native authoring, PNG/PDF/HTML/PPTX export and audio retain their own runtime dependencies. Existing video histories and artifacts remain readable; queued video work with an unavailable backend stays interrupted until an operator provisions that backend and an authorized user retries it.
+The Remotion and HyperFrames render engines have been removed (app 0.3.1). Rendering requests report `VIDEO_BACKEND_UNAVAILABLE` and are not enqueued; existing video histories and artifacts remain readable. Native authoring, PNG/PDF/HTML/PPTX export and audio keep their own runtime dependencies.
 
 ## Praxis integration
 
