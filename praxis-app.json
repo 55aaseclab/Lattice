@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "lattice-slides",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "kind": "app",
   "name": "Lattice Slides",
   "description": "Presentations",
@@ -12,7 +12,7 @@
     },
     "zh": {
       "name": "Lattice",
-      "description": "演示文稿"
+      "description": "\u6f14\u793a\u6587\u7a3f"
     }
   },
   "icon": "public/praxis-icon.svg",
