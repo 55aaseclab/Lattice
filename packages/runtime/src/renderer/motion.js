@@ -364,10 +364,7 @@ function frameModeShell(deckDefinition) {
   return `
     <div class="app-shell motion-shell">
       <header class="app-menu motion-menu">
-        <div class="app-menu-brand">
-          <h1 class="app-menu-title">${escapeHtml(deckDefinition.title)}</h1>
-          <p class="app-menu-subtitle">Frame Mode · source-relative animation editor</p>
-        </div>
+        <h1 class="app-menu-title">Frame Mode · source-relative animation editor</h1>
         <div class="app-menu-actions">
           <a class="app-menu-link" href="/?deck=${encodeURIComponent(deckDefinition.id)}">Exit Motion</a>
         </div>

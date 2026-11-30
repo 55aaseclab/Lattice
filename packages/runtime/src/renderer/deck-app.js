@@ -28,11 +28,7 @@ export function renderDeckApp(container, deckDefinition) {
 
   container.innerHTML = `
     <div class="app-shell">
-      <header class="app-menu">
-        <div class="app-menu-brand">
-          <h1 class="app-menu-title">${deckDefinition.title}</h1>
-          <p class="app-menu-subtitle">${deckDefinition.description}</p>
-        </div>
+      <header class="app-menu deck-app-menu">
         <div class="app-menu-actions">
           <button class="app-menu-button" id="meta-toggle" type="button" aria-expanded="true">
             ${t("Hide details", "隐藏信息")}

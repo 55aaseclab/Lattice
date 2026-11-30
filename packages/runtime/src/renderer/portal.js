@@ -166,8 +166,8 @@ function installDeckMenus({ deck, deckParam, themeController, themes, enablePptx
     window.open(`${presenterUrl.pathname}${presenterUrl.search}`, "_blank", "noopener");
     presentMenu.open = false;
   });
-  present.replaceWith(presentMenu);
-  menu.append(presentMenu);
+  present.remove();
+  actions.append(presentMenu);
   installDismissibleMenus(menu.querySelectorAll("details"));
 }
 

@@ -179,44 +179,11 @@ html.reveal-print .deck-runtime .reveal {
   pointer-events: none;
 }
 
-/* Portal chrome consumes theme tokens but never participates in slide layout. */
-.app-menu:has(.app-menu-present-menu) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: auto auto auto;
-  align-items: stretch;
-  column-gap: 0.9rem;
-  row-gap: 0.34rem;
-}
-
-.app-menu:has(.app-menu-present-menu) .app-menu-brand {
-  display: contents;
-}
-
-.app-menu:has(.app-menu-present-menu) .app-menu-title {
-  grid-column: 1;
-  grid-row: 1;
-  align-self: end;
-}
-
-.app-menu:has(.app-menu-present-menu) .app-menu-subtitle {
-  grid-column: 1;
-  grid-row: 2;
-  align-self: start;
-}
-
-.app-menu:has(.app-menu-present-menu) .app-menu-actions {
-  grid-column: 1;
-  grid-row: 3;
-  gap: 0.5rem;
-}
+.deck-app-menu .app-menu-actions { flex: 1; }
 
 .app-menu-present-menu {
-  grid-column: 2;
-  grid-row: 1 / span 3;
-  align-self: stretch;
   position: relative;
-  min-height: 0;
+  margin-inline-start: auto;
 }
 
 .app-menu-export-menu,
@@ -767,18 +734,6 @@ html.reveal-print .deck-runtime .reveal {
   }
 }
 
-@media (max-width: 680px) {
-  .app-menu:has(.app-menu-present-menu) {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .app-menu-present-menu {
-    grid-column: 1;
-    grid-row: 4;
-    min-height: 2.4rem;
-  }
-}
-
 /* Native application chrome is isolated from the slide canvas and its fonts. */
 .app-menu,
 .meta-panel,
@@ -817,10 +772,6 @@ html.reveal-print .deck-runtime .reveal {
 .app-menu a:focus-visible,
 .app-menu button:focus-visible,
 .app-menu summary:focus-visible { outline: 2px solid #1672d4; outline-offset: 3px; }
-.app-menu:has(.app-menu-present-menu) { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; gap: .65rem 1rem; }
-.app-menu:has(.app-menu-present-menu) .app-menu-brand { display: block; grid-column: 1; grid-row: 1; min-width: 0; }
-.app-menu:has(.app-menu-present-menu) .app-menu-actions { grid-column: 1; grid-row: 2; }
-.app-menu-present-menu { grid-column: 2; grid-row: 1 / span 2; align-self: start; }
 .app-menu-present-menu summary { min-height: 44px; height: auto; padding: .6rem 1rem; border: 1px solid #1672d4; border-radius: .5rem; background: #1672d4; color: #fff; font-size: .875rem; line-height: 1.4; }
 .app-menu-export-options,
 .app-menu-present-options,
@@ -867,8 +818,8 @@ html.reveal-print .deck-runtime .reveal {
   .app-menu-export-options button,
   .app-menu-present-options button,
   .deck-theme-option { min-height: 44px; }
-  .app-menu:has(.app-menu-present-menu) .app-menu-actions { grid-column: 1 / -1; grid-row: 2; }
-  .app-menu-present-menu { grid-column: 2; grid-row: 1; }
+  .deck-app-menu :is(.app-menu-export-menu, .app-menu-present-menu, .deck-theme-picker) { position: static; }
+  .deck-app-menu :is(.app-menu-export-options, .app-menu-present-options, .deck-theme-menu) { right: 16px; }
   .deck-library-shell { flex-direction: column; padding: 16px; gap: 24px; }
   .deck-library-sidebar { width: 100%; position: static; }
   .deck-library-sidebar nav { display: flex; }
