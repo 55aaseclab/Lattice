@@ -216,7 +216,7 @@ export async function renderPresentationApp(container, deckDescriptor, options =
       url.searchParams.delete(key);
     }
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
-    history[replace ? "replaceState" : "pushState"](null, "", `${url.pathname}${url.search}`);
+    history?.[replace ? "replaceState" : "pushState"](null, "", `${url.pathname}${url.search}`);
     return `${url.pathname}${url.search}`;
   }
 
@@ -799,7 +799,7 @@ function escapeHtml(value) {
  * Portal entry: boots the v2 presentation for the selected deck id, with an
  * explicit unknown-deck error surface (no fallback to the v1 deck app).
  */
-export async function bootPresentation(container, { deckId, v2Decks, presenter = false, location = window.location } = {}) {
+export async function bootPresentation(container, { deckId, v2Decks, presenter = false, location = window.location, history = window.history } = {}) {
   const deck = v2Decks?.[deckId];
   if (!deck) {
     const failure = renderPresentationError(container, {
@@ -825,5 +825,5 @@ export async function bootPresentation(container, { deckId, v2Decks, presenter =
   if (deck.slides?.some((slide) => slide?.animation)) {
     await import("@55aaseclab/lattice-runtime/themes/simple-light/presets.css");
   }
-  return renderPresentationApp(container, deck, { presenter, location });
+  return renderPresentationApp(container, deck, { presenter, location, history });
 }

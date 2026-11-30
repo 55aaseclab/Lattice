@@ -8,7 +8,7 @@ BitOS opens its normal document route **`/doc/<encoded BitOS fileId>`**. The hos
 
 For each request the editor opens a `MessageChannel` and posts `{type:"lattice:tool", id, name, arguments}` to its parent with one transferred port. The host accepts a request from the embedded opaque-origin iframe window with exactly one transferred port and calls its authenticated **`POST /api/files/lattice/<fileId>/editor`** endpoint with `{name, arguments}`. The host resolves `fileId` from the document open in BitOS. Editor tool arguments omit `fileId`. The host posts `{type:"lattice:result", id, status, body, actions?}` on that request’s transferred port and closes it. On a read, `actions` contains permission strings from `read,update,notes,render,export`. The editor checks the reply ID and closes its port on completion or timeout. The channel belongs to the document that initiated the request, including across iframe navigation. The BitOS bearer credential stays with the host. Every save, read, render, and artifact chunk goes through file authorization.
 
-`/apps/lattice/?fileId=…&present=1&revision=2` presents a pinned revision through the same bridge. The ordinary editor opens the current head. Its Present control opens the saved revision within the iframe.
+The document opens at its current revision in the native Portal. The toolbar’s Edit link opens `/apps/lattice/?fileId=…&edit=1` for an editable document. The editor saves with the current revision and a stable idempotency key, then offers a link back to the saved revision in the Portal. The Present menu opens `/apps/lattice/?fileId=…&present=1&revision=2` in the iframe. Preview and export use the displayed revision and the same authorization bridge.
 
 ## Private runtime
 

@@ -1,22 +1,14 @@
 import '@55aaseclab/lattice-runtime/themes/simple-light/styles.css';
 import '@55aaseclab/lattice-runtime/themes/simple-light/presets.css';
-import '@55aaseclab/lattice-runtime/renderer/presentation.css';
 import { defaultPalette, palettes } from '@55aaseclab/lattice-runtime/themes/simple-light/palettes';
 import { applyThemeTokens, resolveTheme } from '../../packages/runtime/src/renderer/theme.js';
 import { createSlideRuntime } from '@55aaseclab/lattice-runtime/slide-runtime';
-import { createV2DeckDescriptor } from '@55aaseclab/lattice-runtime/presentation';
-import { renderPresentationApp } from '@55aaseclab/lattice-runtime/renderer/presentation-app';
-import { hydrateProjection, installProjectionStyles } from '../business/compiler.mjs';
-import { invoke, newKey, readArtifact } from './bridge.js';
+import { installProjectionStyles } from '../business/compiler.mjs';
+import { t } from '../../packages/runtime/src/renderer/locale.js';
+import { canEdit, loadProjection, readSnapshot, report } from './document.js';
+import { invoke, newKey } from './bridge.js';
 import './editor.css';
 
-const zh = navigator.language.startsWith('zh');
-const t = (en, cn) => zh ? cn : en;
-document.documentElement.lang = zh ? 'zh-CN' : 'en';
-const root = document.querySelector('#app');
-const params = new URLSearchParams(location.search);
-const launchPresentation = params.get('present') === '1';
-const launchRevision = launchPresentation ? params.get('revision') : null;
 const textFields = {
   title: t('Title', '标题'), subtitle: t('Subtitle', '副标题'), body: t('Body', '正文'),
   left: t('Left column', '左栏'), right: t('Right column', '右栏'), footnote: t('Footnote', '脚注'),
@@ -26,7 +18,6 @@ const layoutNames = {
   'title-slide': t('Title slide', '标题页'),
   'section-header': t('Section header', '章节页'),
 };
-const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -42,57 +33,9 @@ function button(text, handle, className) {
   return node;
 }
 
-function dataUrl(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
-}
-
-async function loadProjection(projection) {
-  const ids = new Set(projection.slideDefinitions.flatMap(slide =>
-    Array.from(slide.html.matchAll(/lattice-asset:([a-z0-9][a-z0-9-]*)/g), match => match[1])
-  ));
-  const urls = new Map();
-  for (const assetId of ids) {
-    const { blob } = await readArtifact({ assetId });
-    urls.set(assetId, await dataUrl(blob));
-  }
-  return hydrateProjection(projection, { assetUrl: id => urls.get(id) });
-}
-
-function report(error) {
-  const messages = {
-    FORBIDDEN: t('Your BitOS permissions do not allow this action.', '当前 BitOS 权限无法执行此操作。'),
-    NOT_FOUND: t('This document or artifact is unavailable.', '这份文稿或产物已无法访问。'),
-    CONTENT_LOCKED: t('This document is locked.', '这份文稿已锁定。'),
-    BITOS_TIMEOUT: t('BitOS did not respond. Try again.', 'BitOS 没有响应，请重试。'),
-    REVISION_CONFLICT: error.currentRevision
-      ? t(`Revision ${error.currentRevision} is now current. Your draft is still here.`, `当前为修订 ${error.currentRevision}。你的草稿仍在。`)
-      : t('A newer revision exists. Your draft is still here.', '已有更新的修订。你的草稿仍在。'),
-  };
-  return messages[error.message] ?? t(`Action failed (${error.message}).`, `操作失败（${error.message}）。`);
-}
-
-async function readDeck(revision, includeNotes = false) {
-  return invoke('read_deck', { ...(revision ? { revision } : {}), ...(includeNotes ? { includeNotes } : {}) });
-}
-
-function applyPalette(deck) {
+function applyPalette(root, deck) {
   applyThemeTokens(resolveTheme(palettes, deck.paletteId, defaultPalette), { root });
   root.dataset.latticeDeck = deck.id;
-}
-
-async function present(target, deck, slideId) {
-  const descriptor = createV2DeckDescriptor({ manifest: deck.manifest, slides: deck.slideDefinitions });
-  const url = new URL(location.href);
-  if (slideId) url.searchParams.set('slide', slideId);
-  // Keep navigation inside the sandbox. The BitOS document URL belongs to the parent.
-  const history = { replaceState() {}, pushState() {} };
-  const result = await renderPresentationApp(target, descriptor, { history, location: url, exposeHook: false });
-  return result.hook;
 }
 
 function textLeaves(value, path, result = []) {
@@ -107,7 +50,7 @@ function textLeaves(value, path, result = []) {
   return result;
 }
 
-function editor(initial, initialDeck, initialActions, initialGuidance) {
+function editor(root, initial, initialDeck, initialActions, initialGuidance, previewUrl) {
   let { document: source, revision } = initial;
   let deck = initialDeck;
   let actions = initialActions;
@@ -115,27 +58,20 @@ function editor(initial, initialDeck, initialActions, initialGuidance) {
   let draft = structuredClone(source);
   let slideId = draft.content.slides[0].id;
   let runtime;
-  let presentation;
   let busy = false;
   let conflict = false;
   let saveRequest;
-  let jobRequest;
   const changes = new Map();
 
   const shell = element('main', 'editor');
   const header = element('header', 'editor-header');
-  const identity = element('div', 'editor-identity');
-  const title = element('h1');
   const revisionLabel = element('span', 'editor-revision');
-  identity.append(title, revisionLabel);
   const toolbar = element('div', 'editor-toolbar');
   const saveButton = button(t('Save', '保存'), save, 'editor-primary');
-  const presentButton = button(t('Present', '放映'), showPresentation);
-  const previewButton = button(t('Preview PNG', '预览 PNG'), () => deliver('preview'));
-  const pdfButton = button('PDF', () => deliver('pdf'));
-  const pptxButton = button('PPTX', () => deliver('pptx'));
-  toolbar.append(presentButton, previewButton, pdfButton, pptxButton, saveButton);
-  header.append(identity, toolbar);
+  const previewButton = button(t('Back to preview', '返回预览'), () => location.assign(previewUrl(revision)));
+  const discardButton = button(t('Discard changes', '放弃改动'), () => location.assign(previewUrl()));
+  toolbar.append(discardButton, previewButton, saveButton);
+  header.append(revisionLabel, toolbar);
 
   const body = element('div', 'editor-body');
   const sidebar = element('nav', 'editor-sequence');
@@ -173,20 +109,9 @@ function editor(initial, initialDeck, initialActions, initialGuidance) {
   const status = element('span');
   status.setAttribute('role', 'status');
   const reload = button(t('Discard draft and load latest', '放弃草稿并读取新版'), discard);
-  const previewOutput = element('dialog', 'editor-preview');
-  const closePreview = button(t('Close preview', '关闭预览'), () => previewOutput.close());
-  const previewImage = element('img');
-  previewImage.alt = t('Rendered slide preview', '渲染后的幻灯片预览');
-  previewOutput.append(closePreview, previewImage);
   statusBar.append(status, reload);
-  shell.append(header, body, statusBar, previewOutput);
-  const presentationLayer = element('section', 'editor-presentation');
-  presentationLayer.hidden = true;
-  const presentationMount = element('div', 'editor-presentation-mount');
-  const back = button(t('Back to editor', '返回编辑'), hidePresentation, 'editor-back');
-  const presentationRevision = element('span', 'editor-presentation-revision');
-  presentationLayer.append(presentationMount, back, presentationRevision);
-  root.replaceChildren(shell, presentationLayer);
+  shell.append(header, body, statusBar);
+  root.replaceChildren(shell);
 
   const slide = () => draft.content.slides.find(item => item.id === slideId);
   const slideIndex = () => draft.content.slides.findIndex(item => item.id === slideId);
@@ -202,14 +127,12 @@ function editor(initial, initialDeck, initialActions, initialGuidance) {
   function refreshControls() {
     const modified = dirty();
     const canChange = canUpdate() && !busy && !conflict && !saveRequest;
-    title.textContent = draft.title || source.title;
     revisionLabel.textContent = t(`Revision ${revision}`, `修订 ${revision}`);
     saveButton.hidden = addButton.hidden = ordering.hidden = !canUpdate();
     saveButton.disabled = busy || conflict || !modified && !saveRequest;
-    presentButton.disabled = busy || modified || Boolean(saveRequest);
-    previewButton.hidden = !actions.includes('render') || source.archived;
-    pdfButton.hidden = pptxButton.hidden = !actions.includes('export') || source.archived;
-    previewButton.disabled = pdfButton.disabled = pptxButton.disabled = presentButton.disabled;
+    previewButton.disabled = busy || modified || Boolean(saveRequest);
+    discardButton.hidden = !modified;
+    discardButton.disabled = busy || Boolean(saveRequest);
     fields.disabled = !canChange;
     addButton.disabled = !canChange || draft.content.slides.length >= 100;
     up.disabled = !canChange || slideIndex() === 0;
@@ -389,9 +312,8 @@ function editor(initial, initialDeck, initialActions, initialGuidance) {
     changes.clear();
     conflict = false;
     saveRequest = undefined;
-    jobRequest = undefined;
     installProjectionStyles(result.body.projection);
-    applyPalette(deck);
+    applyPalette(root, deck);
     selectSlide(draft.content.slides.some(item => item.id === previousId) ? previousId : draft.content.slides[0].id);
   }
 
@@ -425,13 +347,13 @@ function editor(initial, initialDeck, initialActions, initialGuidance) {
     try {
       const { body: saved } = await invoke('apply_edits', saveRequest);
       committed = true;
-      const result = await readDeck(saved.revision, actions.includes('notes'));
-      replaceSnapshot(result, await loadProjection(result.body.projection));
+      const result = await readSnapshot(saved.revision, { includeNotes: true });
+      replaceSnapshot(result, await loadProjection(result.body.projection, result.actions?.includes('notes')));
       setStatus(t(`Saved revision ${revision}`, `已保存修订 ${revision}`));
     } catch (error) {
       conflict = !committed && error.message === 'REVISION_CONFLICT';
       if (!committed && error.status >= 400 && error.status < 500) saveRequest = undefined;
-      setStatus(committed ? t('Revision saved. Press Save to reload the saved revision.', '修订已保存。点击保存重新读取。') : report(error), true);
+      setStatus(committed ? t('Revision saved. Press Save to reload the saved revision.', '修订已保存。点击保存重新读取。') : report(error, { hasDraft: true }), true);
     } finally {
       busy = false;
       refreshControls();
@@ -442,96 +364,11 @@ function editor(initial, initialDeck, initialActions, initialGuidance) {
     busy = true;
     refreshControls();
     try {
-      const { result, loaded, layouts } = await loadSnapshot();
-      guidance = layouts;
-      replaceSnapshot(result, loaded);
+      const result = await readSnapshot(undefined, { includeNotes: true });
+      guidance = await getGuidance(result);
+      replaceSnapshot(result, await loadProjection(result.body.projection, result.actions?.includes('notes')));
       setStatus(t(`Opened revision ${revision}`, `已打开修订 ${revision}`));
     } catch (error) {
-      setStatus(report(error), true);
-    } finally {
-      busy = false;
-      refreshControls();
-    }
-  }
-
-  async function showPresentation() {
-    if (busy || dirty()) return;
-    busy = true;
-    refreshControls();
-    try {
-      const { body: snapshot } = await readDeck(revision);
-      const pinned = await loadProjection(snapshot.projection);
-      shell.hidden = true;
-      presentationLayer.hidden = false;
-      presentationRevision.textContent = revisionLabel.textContent;
-      back.disabled = true;
-      presentation = await present(presentationMount, pinned, slideId);
-      if (!presentation) throw new Error('PRESENTATION_UNAVAILABLE');
-    } catch (error) {
-      hidePresentation();
-      setStatus(report(error), true);
-    } finally {
-      busy = false;
-      back.disabled = false;
-      refreshControls();
-    }
-  }
-
-  function hidePresentation() {
-    presentation?.destroy();
-    presentation = undefined;
-    presentationMount.replaceChildren();
-    presentationLayer.hidden = true;
-    shell.hidden = false;
-    presentButton.focus();
-  }
-
-  async function deliver(format) {
-    if (busy || dirty()) return;
-    const preview = format === 'preview';
-    const jobKey = `${revision}:${format}:${preview ? slideId : ''}`;
-    if (!jobRequest || jobRequest.key !== jobKey) jobRequest = {
-      key: jobKey,
-      args: { expectedRevision: revision, idempotencyKey: newKey(), ...(preview ? { slideIds: [slideId] } : { format }) },
-    };
-    busy = true;
-    refreshControls();
-    setStatus(t('Rendering…', '正在渲染…'));
-    try {
-      const kind = preview ? 'preview' : 'export';
-      const request = jobRequest;
-      let job = request.job ?? (await invoke(kind, request.args)).body;
-      request.job = job;
-      const deadline = Date.now() + 120000;
-      while (['queued', 'running'].includes(job.status) && Date.now() < deadline) {
-        await wait(500);
-        job = (await invoke('get_job', { jobId: job.jobId })).body;
-        request.job = job;
-      }
-      if (['queued', 'running'].includes(job.status)) throw new Error('BITOS_TIMEOUT');
-      if (job.status !== 'succeeded') {
-        jobRequest = undefined;
-        throw new Error(job.error?.code || 'RENDER_FAILED');
-      }
-      const { blob, fileName } = await readArtifact({ artifactId: job.artifacts[0].artifactId });
-      const url = URL.createObjectURL(blob);
-      if (preview) {
-        previewImage.src = url;
-        previewOutput.showModal();
-        previewOutput.addEventListener('close', () => URL.revokeObjectURL(url), { once: true });
-      } else {
-        const download = element('a');
-        download.href = url;
-        download.download = fileName;
-        download.click();
-        setTimeout(() => URL.revokeObjectURL(url), 30000);
-      }
-      setStatus(t(`Rendered revision ${job.revision}`, `已渲染修订 ${job.revision}`));
-    } catch (error) {
-      if (error.message === 'REVISION_CONFLICT') {
-        conflict = true;
-        jobRequest = undefined;
-      }
       setStatus(report(error), true);
     } finally {
       busy = false;
@@ -543,60 +380,14 @@ function editor(initial, initialDeck, initialActions, initialGuidance) {
   setStatus(source.locked ? t('Content locked', '内容已锁定') : canUpdate() ? t('All changes saved', '已保存所有改动') : t('Read-only access', '只读权限'));
 }
 
-async function loadSnapshot() {
-  let result = await readDeck(launchRevision);
-  const actions = result.actions ?? ['read'];
-  if (!result.body.projection) return { result };
-  if (!launchPresentation && actions.includes('notes')) {
-    try {
-      const withNotes = await readDeck(result.body.revision, true);
-      result = { body: withNotes.body, actions: withNotes.actions ?? actions };
-    } catch (error) {
-      if (error.status !== 403) throw error;
-      result.actions = actions.filter(action => action !== 'notes');
-    }
-  }
-  const loaded = await loadProjection(result.body.projection);
-  let layouts;
-  if (!launchPresentation && actions.includes('update') && !result.body.document.locked) {
-    const { body } = await invoke('get_slot_guidance');
-    if (body.revision === result.body.revision) layouts = body;
-  }
-  return { result, loaded, layouts };
+async function getGuidance(result) {
+  if (!canEdit(result)) return undefined;
+  const { body } = await invoke('get_slot_guidance');
+  return body.revision === result.body.revision ? body : undefined;
 }
 
-async function open() {
-  const message = element('p', 'editor-message', t('Loading document…', '正在读取文稿…'));
-  message.setAttribute('role', 'status');
-  root.replaceChildren(message);
-  if (!params.get('fileId') || window.parent === window) {
-    message.textContent = t('Open a Lattice document from BitOS.', '请从 BitOS 打开 Lattice 文稿。');
-    return;
-  }
-  try {
-    const { result, loaded, layouts } = await loadSnapshot();
-    if (!loaded) {
-      message.textContent = t('This earlier document is read-only.', '旧版文稿为只读。');
-      const legacy = element('article', 'editor-legacy');
-      legacy.append(element('h1', '', result.body.document.title));
-      for (const slide of result.body.document.slides ?? []) {
-        legacy.append(element('h2', '', slide.title), element('p', '', slide.body));
-      }
-      root.append(legacy);
-      return;
-    }
-    installProjectionStyles(result.body.projection);
-    applyPalette(loaded);
-    if (launchPresentation) {
-      const target = element('main', 'editor-presentation-mount');
-      root.replaceChildren(target);
-      await present(target, loaded);
-    } else {
-      editor(result.body, loaded, result.actions ?? ['read'], layouts);
-    }
-  } catch (error) {
-    message.textContent = report(error);
-    root.replaceChildren(message, button(t('Retry', '重试'), open));
-  }
+export async function openEditor(root, result, deck, previewUrl) {
+  const guidance = await getGuidance(result);
+  applyPalette(root, deck);
+  editor(root, result.body, deck, result.actions, guidance, previewUrl);
 }
-void open();

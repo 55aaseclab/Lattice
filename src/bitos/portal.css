@@ -1,0 +1,17 @@
+.bitos-portal-message { margin: 24px; }
+.bitos-presentation-back { position: fixed; top: 12px; left: 12px; z-index: 5; }
+.bitos-render-status {
+  position: fixed;
+  z-index: 50;
+  right: 16px;
+  bottom: 16px;
+  max-width: min(36rem, calc(100vw - 32px));
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid #dddcd4;
+  border-radius: 6px;
+  background: #fff;
+}
+.bitos-preview { max-width: min(90vw, 1000px); border: 1px solid #dddcd4; border-radius: 8px; }
+.bitos-preview::backdrop { background: #182119a8; }
+.bitos-preview img { max-width: 100%; max-height: 75dvh; display: block; margin-top: 10px; }

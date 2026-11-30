@@ -6,9 +6,9 @@ import { select, pointer } from "d3-selection";
 import { curveMonotoneX, line } from "d3-shape";
 import { timeFormat } from "d3-time-format";
 
-export function initInteractiveTrendCharts(rootElement, deckId) {
+export function initInteractiveTrendCharts(rootElement, deckId, storage = window.localStorage) {
   const storageKey = `slides-interactive-trend:${deckId}`;
-  const saved = JSON.parse(localStorage.getItem(storageKey) || "{}");
+  const saved = JSON.parse(storage?.getItem(storageKey) || "{}");
 
   rootElement.querySelectorAll("[data-interactive-trend-chart]").forEach((chartElement) => {
     const chartId = chartElement.dataset.interactiveTrendChart;
@@ -34,10 +34,12 @@ export function initInteractiveTrendCharts(rootElement, deckId) {
     const formatMonth = timeFormat("%b %Y");
 
     function saveAnnotation(annotationId, x, y) {
-      const all = JSON.parse(localStorage.getItem(storageKey) || "{}");
-      all[chartId] ??= {};
-      all[chartId][annotationId] = { x, y };
-      localStorage.setItem(storageKey, JSON.stringify(all));
+      if (storage) {
+        const all = JSON.parse(storage.getItem(storageKey) || "{}");
+        all[chartId] ??= {};
+        all[chartId][annotationId] = { x, y };
+        storage.setItem(storageKey, JSON.stringify(all));
+      }
       saved[chartId] ??= {};
       saved[chartId][annotationId] = { x, y };
     }
@@ -185,9 +187,9 @@ export function initInteractiveTrendCharts(rootElement, deckId) {
   });
 }
 
-export function initInteractiveAnnotations(rootElement, deckId) {
+export function initInteractiveAnnotations(rootElement, deckId, storage = window.localStorage) {
   const storageKey = `slides-annotations:${deckId}`;
-  const saved = JSON.parse(localStorage.getItem(storageKey) || "{}");
+  const saved = JSON.parse(storage?.getItem(storageKey) || "{}");
 
   rootElement.querySelectorAll("[data-annotation-surface]").forEach((surface) => {
     const surfaceId = surface.dataset.annotationSurface;
@@ -239,10 +241,12 @@ export function initInteractiveAnnotations(rootElement, deckId) {
     const { annotation, surfaceId, annotationId } = dragState;
     const nextX = parseFloat(annotation.style.left);
     const nextY = parseFloat(annotation.style.top);
-    const all = JSON.parse(localStorage.getItem(storageKey) || "{}");
-    all[surfaceId] ??= {};
-    all[surfaceId][annotationId] = { x: nextX, y: nextY };
-    localStorage.setItem(storageKey, JSON.stringify(all));
+    if (storage) {
+      const all = JSON.parse(storage.getItem(storageKey) || "{}");
+      all[surfaceId] ??= {};
+      all[surfaceId][annotationId] = { x: nextX, y: nextY };
+      storage.setItem(storageKey, JSON.stringify(all));
+    }
     annotation.classList.remove("is-dragging");
     dragState = null;
   }

@@ -1,6 +1,6 @@
 export function deckLocale() {
   try { return globalThis.localStorage?.getItem('praxis.locale') === 'zh' ? 'zh-CN' : 'en'; }
-  catch { return 'en'; }
+  catch { return globalThis.navigator?.language?.startsWith('zh') ? 'zh-CN' : 'en'; }
 }
 export function t(english, chinese) { return deckLocale() === 'en' ? english : chinese; }
 export function bindLanguageSwitch(button) {

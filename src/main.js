@@ -121,4 +121,8 @@ async function openPortal() {
     }
   }
 }
-void openPortal();
+if (import.meta.env.LATTICE_BITOS) {
+  void import('./bitos/portal.js').then(({ openBitOSPortal }) => openBitOSPortal(container));
+} else {
+  void openPortal();
+}

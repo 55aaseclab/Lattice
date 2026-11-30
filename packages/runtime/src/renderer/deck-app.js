@@ -15,13 +15,13 @@ import { initSlideEditor } from "./editor.js";
 import { installDimensionInspection } from "../inspect/dimension-overlay.js";
 import { installRenderedInspection } from "../inspect/index.js";
 
-export function renderDeckApp(container, deckDefinition) {
+export function renderDeckApp(container, deckDefinition, { embedded = false } = {}) {
   const deckUrl = new URL(window.location.href);
-  const editMode = deckUrl.searchParams.get("edit") === "1";
+  const editMode = !embedded && deckUrl.searchParams.get("edit") === "1";
   const gridOverlayParam = deckUrl.searchParams.get("grid") === "1";
   const slidesMarkup = deckDefinition.buildSlides();
   applyDeckIdentity(container, deckDefinition.id);
-  const sync = createDeckSync(deckDefinition.id);
+  const sync = embedded ? null : createDeckSync(deckDefinition.id);
   const editUrl = `/?deck=${deckDefinition.id}&edit=1${gridOverlayParam ? "&grid=1" : ""}`;
   const viewUrl = `/?deck=${deckDefinition.id}${gridOverlayParam ? "&grid=1" : ""}`;
   const gridLinkSuffix = (href) => `${href}${href.includes("?") ? "&" : "?"}grid=1`;
@@ -101,8 +101,9 @@ export function renderDeckApp(container, deckDefinition) {
   const slidesElement = document.querySelector("#slides");
   renderSlides(slidesElement, slidesMarkup);
   installDimensionInspection(slidesElement);
-  initInteractiveTrendCharts(slidesElement, deckDefinition.id);
-  initInteractiveAnnotations(slidesElement, deckDefinition.id);
+  const storage = embedded ? null : undefined;
+  initInteractiveTrendCharts(slidesElement, deckDefinition.id, storage);
+  initInteractiveAnnotations(slidesElement, deckDefinition.id, storage);
   if (editMode) {
     initSlideEditor(slidesElement, deckDefinition.id);
   }
@@ -261,7 +262,7 @@ export function renderDeckApp(container, deckDefinition) {
 
   setMetaCollapsed(true);
 
-  const deck = createRevealDeck({ keyboard: !editMode });
+  const deck = createRevealDeck({ keyboard: !editMode, hash: !embedded });
 
   // Headless tooling surface (mirrors window.__latticeInspection): lets the
   // CLI navigate slides programmatically instead of racing Reveal's own
@@ -272,7 +273,7 @@ export function renderDeckApp(container, deckDefinition) {
     updateCanvasSlideNumbers();
     updateMeta(event.currentSlide);
     updateNotes(event.currentSlide);
-    sync.publishState({
+    sync?.publishState({
       slideIndex: deck.getIndices().h,
       slideNumber: event.currentSlide?.dataset.slideNumber || "",
     });
@@ -282,13 +283,13 @@ export function renderDeckApp(container, deckDefinition) {
     updateCanvasSlideNumbers();
     updateMeta(event.currentSlide);
     updateNotes(event.currentSlide);
-    sync.publishState({
+    sync?.publishState({
       slideIndex: deck.getIndices().h,
       slideNumber: event.currentSlide?.dataset.slideNumber || "",
     });
   });
 
-  sync.onCommand((message) => {
+  sync?.onCommand((message) => {
     if (message?.type !== "goto" || typeof message.slideIndex !== "number") return;
     deck.slide(message.slideIndex);
   });
