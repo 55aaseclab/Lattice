@@ -2,6 +2,18 @@ import { defineConfig } from 'vite';
 import { resolve } from 'node:path';
 
 export default defineConfig(({ mode }) => {
+  if (mode === 'bitos') return {
+    base: '/apps/lattice/',
+    publicDir: false,
+    plugins: [{
+      name: 'bitos-editor-entry',
+      transformIndexHtml: {
+        order: 'pre',
+        handler: html => html.replace('/src/main.js', '/src/bitos/editor.js'),
+      },
+    }],
+    build: { outDir: 'dist-bitos' },
+  };
   const managed = mode === 'praxis';
   const decks = resolve('decks');
   return {

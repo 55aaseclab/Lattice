@@ -4,9 +4,11 @@ BitOS owns the `.lattice` reference and binds its current `teamId` and `fileId` 
 
 ## Launch and browser bridge
 
-The document URL on the BitOS origin is **`/apps/lattice/?fileId=<encoded BitOS fileId>`**. BitOS checks the file and app before serving the launch page and proxies the Lattice runtime’s `GET /apps/lattice/` and hashed `/apps/lattice/assets/*` paths. The editor uses the same-origin, session-authenticated **`POST /apps/lattice/api/files/<encoded fileId>/tools`** with JSON `{ "name": "slides_read_deck", "arguments": {} }`. BitOS applies its same-origin/CSRF checks and resolves `fileId` from the route, then forwards the operation as described below. Browser route arguments omit `fileId`. The bridge returns the same JSON body and status as the runtime. The editor reads, saves, presents, and downloads through this bridge, including document assets as artifact chunks. It can optionally accept `X-Lattice-Actions` on the read response, a comma-separated list of `read,update,notes,render,export` permissions BitOS resolved for the file.
+BitOS opens its normal document route **`/doc/<encoded BitOS fileId>`**. The host checks the current file and app, then embeds **`/apps/lattice/?fileId=<encoded BitOS fileId>`** in an iframe sandboxed with `allow-scripts allow-downloads`. BitOS proxies the runtime’s launch page and hashed `/apps/lattice/assets/*` files. Module assets need `Access-Control-Allow-Origin: *` because the sandbox uses an opaque origin.
 
-`/apps/lattice/?fileId=…&present=1&revision=2` presents a pinned revision. The browser sends `revision` in the read tool arguments. The ordinary editor opens the current head.
+For each request the editor opens a `MessageChannel` and posts `{type:"lattice:tool", id, name, arguments}` to its parent with one transferred port. The host accepts a request from the embedded opaque-origin iframe window with exactly one transferred port and calls its authenticated **`POST /api/files/lattice/<fileId>/editor`** endpoint with `{name, arguments}`. The host resolves `fileId` from the document open in BitOS. Editor tool arguments omit `fileId`. The host posts `{type:"lattice:result", id, status, body, actions?}` on that request’s transferred port and closes it. On a read, `actions` contains permission strings from `read,update,notes,render,export`. The editor checks the reply ID and closes its port on completion or timeout. The channel belongs to the document that initiated the request, including across iframe navigation. The BitOS bearer credential stays with the host. Every save, read, render, and artifact chunk goes through file authorization.
+
+`/apps/lattice/?fileId=…&present=1&revision=2` presents a pinned revision through the same bridge. The ordinary editor opens the current head. Its Present control opens the saved revision within the iframe.
 
 ## Private runtime
 
@@ -18,7 +20,7 @@ SLIDES_BUSINESS_SPACES_FILE=/absolute/private/spaces.json \
 npm run bitos -- --host 127.0.0.1 --port 4329
 ```
 
-Use a dedicated 32-byte or longer binary HMAC key shared with BitOS. Both configuration files require mode `0600`. Spaces configuration is `{"version":1,"spaces":{"<BitOS teamId>":"/absolute/data/team.sqlite"}}`. The directory is writable by Lattice. `blobs` may map the same team IDs to absolute blob directories. `GET /health` reports readiness. Local PDF/PPTX and preview use the same native renderer and its installed browser as the rest of Lattice.
+Use a dedicated 32-byte or longer binary HMAC key shared with BitOS. Both configuration files require mode `0600`. Spaces configuration is `{"version":1,"spaces":{"<BitOS teamId>":"/absolute/data/team.sqlite"}}`. Use canonical, writable directory paths for SQLite. On macOS, a temporary directory under `/private/tmp` can be used locally. `blobs` may map the same team IDs to absolute blob directories. `GET /health` reports readiness. Local PDF/PPTX and preview use the same native renderer as the rest of Lattice. Set `LATTICE_CHROMIUM` to an absolute Chromium or Chrome executable if the installed browser is outside the renderer’s standard search paths.
 
 ### Tool discovery
 
@@ -31,7 +33,7 @@ Use a dedicated 32-byte or longer binary HMAC key shared with BitOS. Both config
 | `slides_create_deck` | `create` | `create` | Team can create a `.lattice` file |
 | `slides_read_deck` | `file` | `read` | `notes` for `includeNotes: true` |
 | `slides_get_slot_guidance` | `file` | `read` | — |
-| `slides_apply_edits` | `file` | `update` | `read`, plus `notes` for `set_notes`, `reset_template`, or `add_slide` with notes |
+| `slides_apply_edits` | `file` | `update` | `read`, plus `notes` for `set_notes`, `reset_template`, `add_slide` with notes, or removing a slide that has notes |
 | `slides_preview` | `file` | `render` | `read` |
 | `slides_export` | `file` | `export` | `read`, plus `notes` for `includeNotes: true` |
 | `slides_get_job` | `file` | `read` | Current permissions for the original job |

@@ -60,6 +60,9 @@ export class BusinessService {
   async handle(raw, assertion) {
     const claims = verifyAssertion(raw, assertion, this.key, this.now()); let request;
     try { request = JSON.parse(raw.toString('utf8')); } catch { fail(400, 'INVALID_REQUEST'); }
+    return this.invokeAuthorized(request, claims);
+  }
+  async invokeAuthorized(request, claims) {
     this.validateRequest(request, claims); await this.ready;
     try { return await this.stores.get(claims.spaceId).invoke(request, claims); }
     catch (error) {
@@ -69,7 +72,22 @@ export class BusinessService {
   }
   async upload(raw, assertion, path, uploadId) { const claims = verifyAssertion(raw, assertion, this.key, this.now(), path); if (!this.stores.has(claims.spaceId) || claims.action !== 'update') fail(403, 'FORBIDDEN'); await this.ready; return this.stores.get(claims.spaceId).upload(uploadId, raw, claims); }
 }
-function json(response, status, value) { response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' }); response.end(JSON.stringify(value)); }
+export function json(response, status, value) { response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' }); response.end(JSON.stringify(value)); }
+export async function readBody(request, maximum) {
+  const chunks = [];
+  let length = 0;
+  for await (const part of request) {
+    length += part.length;
+    if (length > maximum) fail(413, 'REQUEST_TOO_LARGE');
+    chunks.push(part);
+  }
+  return Buffer.concat(chunks);
+}
+export function sendError(response, error) {
+  const status = Number.isInteger(error.status) && error.status >= 400 && error.status <= 599 ? error.status : 500;
+  const code = /^[A-Z_]{1,64}$/.test(error.code || '') ? error.code : 'REQUEST_FAILED';
+  return json(response, status, {code, ...safeErrorDetails(error)});
+}
 export function createServer({ business, key, spaces, renderer, authorizationCheck, now = Date.now } = {}) {
   business ||= new BusinessService({ key, spaces, renderer, authorizationCheck, now });
   const server = httpServer({ maxHeaderSize: 16384, requestTimeout: 15000, headersTimeout: 10000 }, async (request, response) => {
@@ -77,14 +95,11 @@ export function createServer({ business, key, spaces, renderer, authorizationChe
       if (request.method === 'GET' && request.url === '/health') { await business.ready; return json(response, 200, { status: 'ok', app: 'slides' }); }
       const upload = /^\/api\/business\/uploads\/([A-Za-z0-9-]{1,100})$/.exec(request.url || '');
       if (request.method !== 'POST' || request.url !== '/api/business' && !upload) return json(response, 404, { code: 'NOT_FOUND' });
-      const chunks = []; let length = 0; for await (const part of request) { length += part.length; if (length > (upload ? 10 * 1024 * 1024 : 3 * 1024 * 1024)) fail(413, 'REQUEST_TOO_LARGE'); chunks.push(part); }
-      const raw = Buffer.concat(chunks), assertion = request.headers['x-praxis-assertion'];
+      const raw = await readBody(request, (upload ? 10 : 3) * 1024 * 1024), assertion = request.headers['x-praxis-assertion'];
       const value = upload ? await business.upload(raw, assertion, request.url, upload[1]) : await business.handle(raw, assertion);
       return json(response, 200, value);
     } catch (error) {
-      const status = Number.isInteger(error.status) && error.status >= 400 && error.status <= 599 ? error.status : 500;
-      const code = /^[A-Z_]{1,64}$/.test(error.code || '') ? error.code : 'REQUEST_FAILED';
-      return json(response, status, {code, ...safeErrorDetails(error)});
+      return sendError(response, error);
     }
   });
   server.business = business; return server;

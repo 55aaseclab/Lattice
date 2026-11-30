@@ -16,14 +16,17 @@
     "business": "node src/business/server.mjs",
     "start": "node scripts/serve.mjs",
     "test:provider": "node --test provider-tests/praxis-provider.check.mjs",
-    "storage:migrate": "node src/migrate-sqlite.mjs"
+    "storage:migrate": "node src/migrate-sqlite.mjs",
+    "build:bitos": "vite build --mode bitos",
+    "bitos": "node src/business/bitos-server.mjs"
   },
   "engines": {
     "node": ">=22.16.0"
   },
   "dependencies": {
     "@55aaseclab/lattice-runtime": "0.2.0",
-    "zod": "3.25.76"
+    "zod": "3.25.76",
+    "zod-to-json-schema": "3.25.1"
   },
   "devDependencies": {
     "@55aaseclab/lattice-cli": "0.2.0"

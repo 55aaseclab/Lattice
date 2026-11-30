@@ -21,7 +21,8 @@ function requireActions(claims, actions) { const allowed = grants(claims); if (a
 function parse(operation, input) {
   const stack = [[input || {}, 0]]; let count = 0;
   while (stack.length) { const [value, depth] = stack.pop(); if (depth > 20 || ++count > 50000) fail(400, 'INVALID_INPUT'); if (value && typeof value === 'object') for (const [key, item] of Object.entries(value)) { if (['__proto__','prototype','constructor'].includes(key)) fail(400, 'INVALID_INPUT'); stack.push([item, depth + 1]); } }
-  const result = inputs[operation]?.safeParse(input || {}); if (!result?.success) fail(400, 'INVALID_INPUT');
+  const result = inputs[operation]?.safeParse(input || {});
+  if (!result?.success) fail(400, 'INVALID_INPUT', 'Invalid operation input', { fieldErrors: result?.error.issues });
   const data = result.data;
   if (operation === 'get_artifact' && Number(Boolean(data.artifactId)) + Number(Boolean(data.assetId)) !== 1) fail(400, 'INVALID_INPUT');
   if (operation === 'get_artifact' && data.mode !== 'chunk' && (data.offset !== undefined || data.length !== undefined)) fail(400, 'INVALID_INPUT');
@@ -109,7 +110,7 @@ export class SlidesStore {
         if(isDatabase(this.file))beforeCommit(this.file,()=>{if(claims.expiresAt<=this.now())fail(401,'INVALID_ASSERTION');});
         if (claims.expiresAt <= this.now()) fail(401, 'INVALID_ASSERTION');
         const receiptKey = hash([claims.userId, claims.clientId, claims.spaceId, request.idempotencyKey]);
-        const requestHash = hash(request), prior = state.receipts[receiptKey];
+        const requestHash = hash(claims.bitosFileId ? [claims.bitosFileId, request] : request), prior = state.receipts[receiptKey];
         if (prior) { if (prior.hash !== requestHash) fail(409, 'IDEMPOTENCY_CONFLICT'); if (prior.result.resourceId && !permitted(claims, prior.result.resourceId)) fail(404, 'NOT_FOUND'); return { ...prior.result, replayed: true }; }
         let response;
         if (DOCUMENT_WRITES.has(operation)) response = await this.edit(state, request, claims);
@@ -136,7 +137,7 @@ export class SlidesStore {
       const visible = viewDocument(document, request.input.includeNotes);
       if (request.input.slideIds?.some(id => !slideIds(document).includes(id))) fail(404, 'NOT_FOUND');
       if (!isNative(document)) { if (request.input.slideIds) visible.slides = visible.slides.filter(slide => request.input.slideIds.includes(slide.id)); return { resourceId: document.deckId, revision: document.revision, document: visible, readOnly: true, model: 'slides.document.v1' }; }
-      const assetUrl = id => `/apps/slides/api/slides/decks/${encodeURIComponent(claims.spaceId)}/${encodeURIComponent(document.deckId)}/assets/${encodeURIComponent(id)}`;
+      const assetUrl = claims.bitosFileId ? undefined : id => `/apps/slides/api/slides/decks/${encodeURIComponent(claims.spaceId)}/${encodeURIComponent(document.deckId)}/assets/${encodeURIComponent(id)}`;
       const projection = await Native.projectNative(visible, { includeNotes: request.input.includeNotes, assetUrl });
       if (request.input.slideIds) { visible.content.slides = visible.content.slides.filter(slide => request.input.slideIds.includes(slide.id)); if (visible.notes) visible.notes = Object.fromEntries(Object.entries(visible.notes).filter(([id]) => request.input.slideIds.includes(id))); projection.slideDefinitions = projection.slideDefinitions.filter(slide => request.input.slideIds.includes(slide.id)); projection.manifest.routes.main = projection.slideDefinitions.map(slide => slide.id); }
       return { resourceId: document.deckId, revision: document.revision, document: visible, projection };
