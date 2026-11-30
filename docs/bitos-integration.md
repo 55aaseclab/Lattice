@@ -1,0 +1,88 @@
+# Lattice × BitOS integration (v1)
+
+BitOS owns the `.lattice` reference and binds its current `teamId` and `fileId` to one Lattice `resourceId`. Lattice owns source, assets, render jobs, and revision history. BitOS checks the enabled application, current team, file binding, and operation permissions before every call, including job and artifact reads. BitOS `/mcp` handles tool visibility, confirmation, and auditing.
+
+## Launch and browser bridge
+
+The document URL on the BitOS origin is **`/apps/lattice/?fileId=<encoded BitOS fileId>`**. BitOS checks the file and app before serving the launch page and proxies the Lattice runtime’s `GET /apps/lattice/` and hashed `/apps/lattice/assets/*` paths. The editor uses the same-origin, session-authenticated **`POST /apps/lattice/api/files/<encoded fileId>/tools`** with JSON `{ "name": "slides_read_deck", "arguments": {} }`. BitOS applies its same-origin/CSRF checks and resolves `fileId` from the route, then forwards the operation as described below. Browser route arguments omit `fileId`. The bridge returns the same JSON body and status as the runtime. The editor reads, saves, presents, and downloads through this bridge, including document assets as artifact chunks. It can optionally accept `X-Lattice-Actions` on the read response, a comma-separated list of `read,update,notes,render,export` permissions BitOS resolved for the file.
+
+`/apps/lattice/?fileId=…&present=1&revision=2` presents a pinned revision. The browser sends `revision` in the read tool arguments. The ordinary editor opens the current head.
+
+## Private runtime
+
+```sh
+npm ci
+npm run build:bitos
+SLIDES_BUSINESS_KEY_FILE=/absolute/private/key \
+SLIDES_BUSINESS_SPACES_FILE=/absolute/private/spaces.json \
+npm run bitos -- --host 127.0.0.1 --port 4329
+```
+
+Use a dedicated 32-byte or longer binary HMAC key shared with BitOS. Both configuration files require mode `0600`. Spaces configuration is `{"version":1,"spaces":{"<BitOS teamId>":"/absolute/data/team.sqlite"}}`. The directory is writable by Lattice. `blobs` may map the same team IDs to absolute blob directories. `GET /health` reports readiness. Local PDF/PPTX and preview use the same native renderer and its installed browser as the rest of Lattice.
+
+### Tool discovery
+
+`GET /api/bitos/tools` returns `{ "schemaVersion": 1, "appId": "lattice", "tools": [...] }` from the private runtime. Each descriptor has `name`, `description`, `inputSchema` (JSON Schema for flat public MCP arguments), `action`, `resource` (`none`, `create`, or `file`), `requiredActions` (static additional actions), and `readOnly`. Use `readOnly` for BitOS confirmation policy. BitOS removes `fileId`, `expectedRevision`, and `idempotencyKey` from public arguments when building the private invocation. It copies the latter two into the envelope where present.
+
+| Tool | Resource | Primary action | Additional authorization |
+| --- | --- | --- | --- |
+| `slides_get_capabilities` | `none` | `read` | App/team catalog access |
+| `slides_get_template` | `none` | `read` | App/team catalog access |
+| `slides_create_deck` | `create` | `create` | Team can create a `.lattice` file |
+| `slides_read_deck` | `file` | `read` | `notes` for `includeNotes: true` |
+| `slides_get_slot_guidance` | `file` | `read` | — |
+| `slides_apply_edits` | `file` | `update` | `read`, plus `notes` for `set_notes`, `reset_template`, or `add_slide` with notes |
+| `slides_preview` | `file` | `render` | `read` |
+| `slides_export` | `file` | `export` | `read`, plus `notes` for `includeNotes: true` |
+| `slides_get_job` | `file` | `read` | Current permissions for the original job |
+| `slides_get_artifact` | `file` | `read` | Current permissions for the original job or asset |
+
+For job/artifact reads BitOS can pass the currently allowed subset of `read`, `render`, `export`, `notes` for this file. The runtime checks the job or asset’s actual requirements. The initial export formats are `pdf` and `pptx`. Native template and slot descriptions come from the catalog tools.
+
+### Invocation and authorization
+
+`POST /api/bitos/invoke` accepts JSON with this envelope. `teamId`, `fileId`, and `resourceId` come from BitOS. Catalog calls omit `fileId` and `resourceId`.
+
+```json
+{
+  "name": "slides_apply_edits",
+  "teamId": "team-1",
+  "fileId": "file-1",
+  "resourceId": "deck-1",
+  "expectedRevision": "2",
+  "idempotencyKey": "edit-1",
+  "input": { "operations": [{ "kind": "set_metadata", "patch": { "title": "Quarterly review" } }] }
+}
+```
+
+The `X-BitOS-Assertion` header is `<payload>.<signature>`. `payload` is base64url of UTF-8 JSON claims. `signature` is base64url of `HMAC-SHA256(key, ASCII payload)`. Hash the exact transmitted request bytes for `bodyHash` using SHA-256 lowercase hex.
+
+```json
+{
+  "v": 1,
+  "appId": "lattice",
+  "teamId": "team-1",
+  "fileId": "file-1",
+  "resourceId": "deck-1",
+  "userId": "user-1",
+  "clientId": "bitos-web",
+  "requestId": "a-new-request-id",
+  "name": "slides_apply_edits",
+  "actions": ["read", "update"],
+  "expiresAt": 1796025610000,
+  "method": "POST",
+  "path": "/api/bitos/invoke",
+  "bodyHash": "<sha256 lowercase hex>"
+}
+```
+
+`expiresAt` is Unix milliseconds, after the current time and at most 30 seconds ahead. For preview/export include `authorizationExpiresAt` to let the already queued render finish. It must be at least `expiresAt` and at most 15 minutes ahead. Every poll and artifact retrieval uses a fresh assertion with current permissions. Omit `fileId` and `resourceId` in catalog claims as well. Identifiers match `^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$`. New `resourceId`s use native slug IDs such as a lowercase UUID. `clientId` and the actor must be stable across retries. Neither browser nor public MCP callers supply the private binding or receive the assertion.
+
+### Revisions, retry, and results
+
+- For create, BitOS allocates and retains the same pair of `fileId` and `resourceId` for the idempotency key within the team and actor context. It publishes the reference after native creation succeeds. An uncertain result retries with the same binding, input, and key. Return the BitOS `fileId` to the public caller so it can open and use the document.
+- Create requires `idempotencyKey`. Edits, preview, and export require both `expectedRevision` and `idempotencyKey`. Revisions are decimal strings. A replay of the same accepted request returns the original result and `replayed: true` where present. A reused key with different input or binding returns `409 IDEMPOTENCY_CONFLICT`. A stale save or new render request returns `409 REVISION_CONFLICT` with `currentRevision`; the existing versions are preserved. Read the current revision before preparing a new edit and use a new key for the new request.
+- Reads return `{resourceId, revision, document, projection}` for native documents. Create/edit return `{resourceId, revision, slideIds, ...}`. Preview/export return `{resourceId, revision, jobId, status, ...}`. Poll `slides_get_job` with `{jobId}` on the same file. Completed jobs use `status: "succeeded"` and an `artifacts` list with `artifactId` values. `failed`, `cancelled`, and `interrupted` are terminal non-success states.
+- `slides_get_artifact` takes `artifactId` (or `assetId` for a source asset) and `mode` (`metadata`, `inline`, `chunk`). Metadata includes `fileName`, `mimeType`, `byteLength`, and `sha256`. Inline includes `artifact.base64` for up to 4 MiB. Chunk mode takes optional `offset` and `length` of up to 1 MiB and returns `artifact.chunk` with `offset`, `byteLength`, `totalByteLength`, `base64`, and `eof`. Downloads use the authorized file binding.
+
+Errors are JSON `{ "code": "..." }`. An authorized revision conflict can add `currentRevision`, and input validation can add `fieldErrors` (`path` and `code`). Typical statuses are `400` malformed request/input, `401 INVALID_ASSERTION`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409` conflict or document state, `413` size limit, `428` missing revision/key, `429 JOB_QUOTA`, and `503 RENDERER_UNAVAILABLE`. Render failures after acceptance are reported on the job. BitOS applies its own authorization and confirmation responses before forwarding.
