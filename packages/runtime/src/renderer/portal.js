@@ -190,7 +190,9 @@ export function bootDeckPortal({
   if (!appElement) throw new Error("[lattice-portal] container not found");
   const url = new URL(window.location.href);
   const selectedDeckId = url.searchParams.get(deckParam);
-  const selectedDeck = selectedDeckId ? deckRegistry?.[selectedDeckId] : null;
+  const selectedDeck = selectedDeckId && deckRegistry && Object.hasOwn(deckRegistry, selectedDeckId)
+    ? deckRegistry[selectedDeckId]
+    : null;
   const presentMode = url.searchParams.get("present") === "1";
   const presenterMode = url.searchParams.get("presenter") === "1";
   const motionMode = url.searchParams.get("motion") === "1";
@@ -227,6 +229,14 @@ export function bootDeckPortal({
         console.error("[lattice] presentation failed to start:", error);
       });
     return { deck: selectedDeck, mode: "presentation", themeController: null };
+  }
+
+  if (selectedDeckId && !selectedDeck) {
+    const message = document.createElement("p");
+    message.setAttribute("role", "status");
+    message.textContent = t("This deck is missing or inaccessible.", "这份文稿不存在或已无法访问。");
+    appElement.replaceChildren(message);
+    return { deck: null, mode: "missing-deck", themeController: null };
   }
 
   const useThemes = isDeckThemeEnabled(selectedDeck, themes);

@@ -1,14 +1,8 @@
-// M9 web portal — `lattice dev` is the single local portal home.
+// Local surfaces served by `lattice dev`.
 //
 // One Vite dev server serves:
-//   GET  /                                   → the portal home: deck list,
-//                                              per-deck status summary
-//                                              (validate / lint / lock /
-//                                              provenance), and the four
-//                                              entries (viewer, present,
-//                                              video workbench deep link,
-//                                              review)
-//   GET  /lattice/portal/decks               → the same status as JSON
+//   GET  /?deck=<id>                        → native deck viewer via Vite
+//   GET  /lattice/portal/decks               → per-deck status as JSON
 //   GET  /lattice/portal/deck/<id>/review    → read-only review view: the
 //                                              deck's provenance history and
 //                                              its latest lint report
@@ -227,25 +221,10 @@ const PORTAL_STYLE = `
   a { color: var(--accent); text-decoration: none; }
   a:hover { text-decoration: underline; }
   a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: .35rem; }
-  .slides-shell { display: flex; align-items: flex-start; gap: 20px; max-width: 1350px; margin: 0 auto; padding: 32px; }
-  .slides-sidebar { width: 160px; flex-shrink: 0; position: sticky; top: 32px; line-height: 1.4; }
-  .slides-brand { padding: 0 .5rem 1rem; font-size: 1rem; font-weight: 650; letter-spacing: -.02em; }
-  .slides-brand span { display: block; margin-top: .15rem; font-size: .72rem; font-weight: 400; letter-spacing: .02em; color: var(--muted); }
-  .slides-nav-entry { display: flex; align-items: center; gap: .5rem; min-height: 2.25rem; padding: .45rem .5rem; border-radius: .5rem; font-size: .875rem; color: inherit; }
-  .slides-nav-entry:hover { background: var(--soft); text-decoration: none; }
-  .slides-nav-entry[aria-current] { background: var(--soft); font-weight: 650; }
-  .slides-nav-entry svg { width: 1.125rem; height: 1.125rem; flex-shrink: 0; fill: none; stroke: var(--accent); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-  .slides-count { margin-left: auto; font-size: .75rem; font-weight: 400; color: var(--muted); }
-  .slides-main { flex: 1; min-width: 0; }
+  .slides-main { max-width: 1350px; margin: 0 auto; padding: 32px; }
   .slides-heading { margin-bottom: 1.5rem; }
   h1 { margin: 0; font-size: 1.45rem; font-weight: 650; letter-spacing: -.02em; line-height: 1.35; overflow-wrap: anywhere; }
   h2 { font-size: 1rem; font-weight: 600; }
-  .deck-card { padding: 1.1rem 0 1.25rem; border-bottom: 1px solid var(--line); }
-  .deck-card:first-child { padding-top: 0; }
-  .deck-card h2 { margin: 0; font-size: 1.05rem; line-height: 1.45; overflow-wrap: anywhere; }
-  .deck-title { color: inherit; }
-  .deck-title:hover { color: var(--accent); }
-  .deck-meta { color: var(--muted); font-size: .8125rem; margin: .5rem 0 0; overflow-wrap: anywhere; }
   .status-row { display: flex; flex-wrap: wrap; gap: .4rem .65rem; margin: .75rem 0; }
   .pill { font-size: .75rem; padding: .15rem .45rem; border-radius: .35rem; color: var(--muted); background: var(--soft); }
   .pill.pass { color: #236147; background: #e9f2ec; }
@@ -268,12 +247,7 @@ const PORTAL_STYLE = `
   .skip-link { position: absolute; left: 1rem; top: -10rem; padding: .6rem; background: #fff; }
   .skip-link:focus { top: .5rem; }
   @media (max-width: 760px) {
-    .slides-shell { flex-direction: column; gap: 24px; padding: 16px; }
-    .slides-sidebar { width: 100%; position: static; }
-    .slides-sidebar nav { display: flex; }
-    .slides-nav-entry { min-height: 44px; gap: .5rem; }
-    .slides-count { padding-left: .5rem; }
-    .slides-main { width: 100%; }
+    .slides-main { padding: 16px; }
     .entries a { min-height: 44px; padding-inline: .85rem; }
     .slides-heading { margin-bottom: 1.25rem; }
   }
@@ -309,16 +283,6 @@ function provenancePill(provenance) {
   return provenance.total > 0 ? pill(`${provenance.total}次变更`, "warn") : pill("暂无变更", "warn");
 }
 
-function sidebar(status, current = false) {
-  return `<aside class="slides-sidebar" aria-label="文稿导航">
-    <div class="slides-brand">Slides<span>演示文稿</span></div>
-    <nav aria-label="文稿"><a class="slides-nav-entry" href="/"${current ? ' aria-current="page"' : ""}>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h13M8 12h13M8 19h13M3 5h.01M3 12h.01M3 19h.01"/></svg>
-      <span>全部文稿</span><span class="slides-count">${status.decks.length}</span>
-    </a></nav>
-  </aside>`;
-}
-
 function deckEntries(deck) {
   return `<div class="entries" aria-label="文稿操作">
     <a class="primary" href="${escapeHtml(deck.entries.viewer)}">查看</a>
@@ -326,40 +290,6 @@ function deckEntries(deck) {
     <a href="${escapeHtml(deck.entries.workbench)}">视频</a>
     <a href="${escapeHtml(deck.entries.review)}">审阅</a>
   </div>`;
-}
-
-export function renderPortalHome(status) {
-  const deckCards = status.decks.map((deck) => `
-    <section class="deck-card" data-deck="${escapeHtml(deck.id)}">
-      <h2><a class="deck-title" href="${escapeHtml(deck.entries.viewer)}">${escapeHtml(deck.title)}</a></h2>
-      ${deck.presenter ? `<p class="deck-meta">主讲：${escapeHtml(deck.presenter)}</p>` : ""}
-      <div class="status-row">
-        ${validatePill(deck.validate)}${lintPill(deck.lint)}${lockPill(deck.lock)}${provenancePill(deck.provenance)}
-      </div>
-      ${deckEntries(deck)}
-    </section>
-  `).join("");
-
-  return `<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>Slides</title>
-<style>${PORTAL_STYLE}</style>
-</head>
-<body>
-<a class="skip-link" href="#slides-main">跳到文稿</a>
-<div class="slides-shell">
-  ${sidebar(status, true)}
-  <main class="slides-main" id="slides-main" tabindex="-1">
-    <div class="slides-heading"><h1>演示文稿</h1></div>
-    <div class="deck-list">${deckCards || '<p class="empty">这里还没有文稿。</p>'}</div>
-  </main>
-</div>
-</body>
-</html>
-`;
 }
 
 export function renderReviewView({ cwd, deckId, status }) {
@@ -390,8 +320,6 @@ export function renderReviewView({ cwd, deckId, status }) {
 </head>
 <body>
 <a class="skip-link" href="#slides-main">跳到审阅记录</a>
-<div class="slides-shell">
-  ${sidebar(status)}
   <main class="slides-main" id="slides-main" tabindex="-1">
     <div class="slides-heading"><h1>${escapeHtml(deck?.title ?? deckId)}</h1>${deck ? deckEntries(deck) : ""}</div>
     <section class="review-section"><h2>文稿状态</h2>
@@ -405,16 +333,14 @@ export function renderReviewView({ cwd, deckId, status }) {
       </table></div>
     </section>
   </main>
-</div>
 </body>
 </html>
 `;
 }
 
 /**
- * Install the portal middlewares on the shared dev server. Everything under
- * /lattice/portal is served by this module; the root path renders the portal
- * home only when the request is not a deck view (no ?deck= / ?present=).
+ * Install the portal middleware on the shared dev server. Vite serves the
+ * document shell when the request selects a deck.
  */
 export function installPortalMiddleware({ cwd, config, server }) {
   let statusCache = null;
@@ -497,16 +423,12 @@ export function installPortalMiddleware({ cwd, config, server }) {
   });
 
   middlewares.use((req, res, next) => {
-    if (req.method !== "GET") { next(); return; }
+    if (!["GET", "HEAD"].includes(req.method)) return next();
     const url = new URL(req.url ?? "/", "http://localhost");
-    if (url.pathname !== "/" || url.searchParams.has("deck")) { next(); return; }
-    collectPortalStatus({ cwd, config }).then((status) => {
-      res.setHeader("Content-Type", "text/html; charset=utf-8");
-      res.end(renderPortalHome(status));
-    }).catch((error) => {
-      res.statusCode = 500;
-      res.setHeader("Content-Type", "text/plain; charset=utf-8");
-      res.end(`portal status failed: ${error.message}`);
-    });
+    if (!["/", "/index.html"].includes(url.pathname) || url.searchParams.get("deck")?.trim()) return next();
+
+    const zh = /(?:^|;\s*)praxis_locale=zh(?:;|$)/.test(req.headers.cookie || "");
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(req.method === "HEAD" ? undefined : zh ? "请使用 /?deck=<文稿 ID> 打开文稿。" : "Open a deck with /?deck=<deck-id>.");
   });
 }

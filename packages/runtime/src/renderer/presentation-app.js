@@ -104,7 +104,6 @@ export function renderPresentationError(container, { deckId, title = "Presentati
         <h1>${escapeHtml(heading)}</h1>
         <p>${escapeHtml(title)} cannot be presented at this address. No fallback content is shown.</p>
         ${details ? `<ul class="lattice-presentation-error-list">${details}</ul>` : ""}
-        <p><a href="${escapeHtml(window.location.pathname)}">${t("Back to the deck list", "返回文稿列表")}</a></p>
       </div>
     </div>`;
   return { ok: false, errors };

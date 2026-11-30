@@ -113,7 +113,7 @@ async function openPortal() {
       retry.addEventListener('click', openPortal);
       container.append(retry);
     }
-    if (location.search) {
+    if (import.meta.env.PRAXIS_SLIDES_API_BASE && location.search) {
       const back = document.createElement('a');
       back.href = location.pathname;
       back.textContent = t("Back to decks", "返回文稿列表");

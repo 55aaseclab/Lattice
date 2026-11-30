@@ -122,7 +122,7 @@ presets, audio tracks) through the same auditable loop as content edits.
 visit /workbench/<deck-id> for that deck's timeline visualization
 (narration/bgm dual audio tracks), backend doctor, queued rendering,
 Slide-Runtime timeline preview, and artifact download. The scoped view shows
-exactly one deck (plus a "← Portal" link); /workbench alone is the deck
+exactly one deck with a link to its viewer. /workbench alone is the deck
 picker fallback. No second port is opened and no workbench process is
 spawned — the route is served by the portal process itself.
 
@@ -149,12 +149,10 @@ canonical form; bare "lattice inspect" is a compatibility alias. Without
 overflow, out-of-bounds elements, typography anomalies below the theme's
 readability tokens) is advisory; --lint promotes it to a blocking exit code.
 
-"lattice dev" is the single local web portal: the deck list with per-deck
-status (validate / lint / lock / provenance), the viewer and present
-entries, read-only review views of the agent's provenance history, and the
-video workbench as a deck-scoped portal route (/workbench/<deck-id>), served
-by the same process — no workbench port or subprocess; video code is loaded
-dynamically only when a workbench route is hit (A35 load boundary).
+"lattice dev" serves deck links at /?deck=<deck-id>, JSON status at
+/lattice/portal/decks, provenance and lint review at
+/lattice/portal/deck/<deck-id>/review, and the deck-scoped video workbench
+at /workbench/<deck-id>. Use --deck <deck-id> --open to open the viewer.
 --no-portal keeps the bare deck server.
 `);
     return;

@@ -6,8 +6,7 @@ A Lattice business slide project. Lattice handles how to create, lay out, valida
 
 ```sh
 npm install
-npm run dev                    # dev server with the deck launcher
-npm run dev -- --deck demo     # open the demo deck directly
+npm run dev -- --deck demo --open  # open the demo deck
 npm run dev -- --deck demo --grid=1   # inspect the deck with its grid overlay
 npm run validate               # validate manifests, placements, and assets
 npm run build                  # build the portal to dist/
@@ -20,7 +19,7 @@ npm run export -- --deck demo  # export a self-contained static deck
 .
 ├── lattice.config.js   Lattice configuration (paths, theme, dev server)
 ├── index.html          web portal entry
-├── src/main.js         portal routing and launcher
+├── src/main.js         deck view routing
 ├── decks/
 │   ├── registry.js     node-safe deck registry
 │   └── demo/           deck package: manifest, content, layout, notes, slides

@@ -13,8 +13,8 @@
 //   GET /workbench/<deck-id>       → strictly deck-scoped view: one deck's
 //                                    timeline (segments × stops × narration/bgm
 //                                    lanes), doctor, render progress, preview,
-//                                    deck-filtered artifacts, "← Portal" — no
-//                                    deck list, no switcher, no other decks
+//                                    deck-filtered artifacts, and a link to
+//                                    the selected deck's viewer
 //   /workbench/api/…               → the JSON API over the exact compile/render
 //                                    path the CLI uses
 //
@@ -393,7 +393,7 @@ const escapeHtml = (value) =>
  * same single-page app through the portal's own Vite (`/@fs/` URLs into the
  * CLI package — the same mechanism bundled theme assets already use); the
  * injected globals carry the API base and, for the scoped route, the strict
- * deck scope. The scoped shell adds the "← Portal" link and marks the body
+ * deck scope. The scoped shell links to the selected deck and marks the body
  * so the deck picker stays hidden — no deck list, no switcher, no other deck.
  *
  * Issue 008: the module URLs carry a content-version query (`?v=<hash>`).
@@ -421,7 +421,7 @@ function renderWorkbenchShell({ template, deck, version }) {
       .replace('<body>', '<body class="wb-scoped">')
       .replace(
         '<header class="wb-header">',
-        '<header class="wb-header"><a class="wb-back" href="/" data-zh="全部文稿">All decks</a>',
+        `<header class="wb-header"><a class="wb-back" href="/?deck=${encodeURIComponent(deck)}" data-zh="查看文稿">View deck</a>`,
       );
   }
   html = html.replace("</head>", `  <script>${globals.join("\n")}</script>\n  </head>`);
@@ -764,7 +764,7 @@ export async function createWorkbenchHandler({ cwd, config }) {
         res.writeHead(404, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
         const zh = /(?:^|;\s*)praxis_locale=zh(?:;|$)/.test(req.headers.cookie || '');
         const txt = (english, chinese) => zh ? chinese : english;
-        res.end(`<!doctype html><html lang="${zh ? 'zh-CN' : 'en'}"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>${txt("Deck not found · Slides","文稿不存在 · Slides")}</title><style>body{margin:32px;background:#fafafa;color:#252529;font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}main{max-width:800px;margin:auto}h1{font-size:1.45rem;font-weight:650}p{color:#606069}nav{display:flex;gap:20px;flex-wrap:wrap}a{display:inline-flex;align-items:center;min-height:44px;color:#1672d4}a:focus-visible{outline:2px solid #1672d4;outline-offset:3px}@media(max-width:760px){body{margin:16px}}</style></head><body><main><h1>${txt("Deck not found","文稿不存在")}</h1><p>${txt("This deck is missing or inaccessible.","这份文稿不存在或已无法访问。")}</p><nav aria-label="${txt("Deck navigation","文稿导航")}"><a href="/workbench">${txt("Choose deck","选择文稿")}</a><a href="/">${txt("All decks","全部文稿")}</a></nav></main></body></html>`);
+        res.end(`<!doctype html><html lang="${zh ? 'zh-CN' : 'en'}"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>${txt("Deck not found · Slides","文稿不存在 · Slides")}</title><style>body{margin:32px;background:#fafafa;color:#252529;font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}main{max-width:800px;margin:auto}h1{font-size:1.45rem;font-weight:650}p{color:#606069}nav{display:flex;gap:20px;flex-wrap:wrap}a{display:inline-flex;align-items:center;min-height:44px;color:#1672d4}a:focus-visible{outline:2px solid #1672d4;outline-offset:3px}@media(max-width:760px){body{margin:16px}}</style></head><body><main><h1>${txt("Deck not found","文稿不存在")}</h1><p>${txt("This deck is missing or inaccessible.","这份文稿不存在或已无法访问。")}</p><nav aria-label="${txt("Deck navigation","文稿导航")}"><a href="/workbench">${txt("Choose deck","选择文稿")}</a></nav></main></body></html>`);
         return;
       }
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });

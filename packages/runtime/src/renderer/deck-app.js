@@ -34,7 +34,6 @@ export function renderDeckApp(container, deckDefinition) {
           <p class="app-menu-subtitle">${deckDefinition.description}</p>
         </div>
         <div class="app-menu-actions">
-          <a class="app-menu-link" href="/">${t("All decks", "全部文稿")}</a>
           <button class="app-menu-button" id="meta-toggle" type="button" aria-expanded="true">
             ${t("Hide details", "隐藏信息")}
           </button>

@@ -369,7 +369,6 @@ function frameModeShell(deckDefinition) {
           <p class="app-menu-subtitle">Frame Mode · source-relative animation editor</p>
         </div>
         <div class="app-menu-actions">
-          <a class="app-menu-link" href="/">All Decks</a>
           <a class="app-menu-link" href="/?deck=${encodeURIComponent(deckDefinition.id)}">Exit Motion</a>
         </div>
       </header>

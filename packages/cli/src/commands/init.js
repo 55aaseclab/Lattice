@@ -70,8 +70,7 @@ export async function initCommand({ args, rest }) {
   console.log(`
 Next steps:
   cd ${targetDir}
-  npm run dev                    # dev server with launcher
-  npm run dev -- --deck demo     # open the demo deck directly
+  npm run dev -- --deck demo --open  # open the demo deck
   npm run dev -- --deck demo --grid=1   # inspect the demo deck with its grid overlay
   npm run validate               # validate manifests, placements, and assets
   npm run build                  # build the portal to dist/
