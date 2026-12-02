@@ -6,6 +6,7 @@ import {
   DOCUMENT_WRITES, SNAPSHOT_OPERATIONS, KEYED_OPERATIONS, TOOL_DESCRIPTIONS,
 } from './schema.mjs';
 import { fail, hash } from './store.mjs';
+import { isSourcePackageOperation, runSourcePackageOperation, sourcePackageVersion } from './source-package.mjs';
 
 export const invokePath = '/api/bitos/invoke';
 const operations = {
@@ -45,7 +46,7 @@ const tools = new Map(Object.entries(operations).map(([operation, definition]) =
   return [name, { operation, descriptor }];
 }));
 
-export const bitosCatalog = { schemaVersion: 1, appId: 'lattice', tools: [...tools.values()].map(tool => tool.descriptor) };
+export const bitosCatalog = { schemaVersion: 1, appId: 'lattice', sourcePackage: sourcePackageVersion, tools: [...tools.values()].map(tool => tool.descriptor) };
 
 const optionalId = idSchema.optional();
 const binding = {
@@ -122,8 +123,10 @@ export async function invokeBitOS(business, raw, header) {
   const parsed = envelope.safeParse(decoded);
   if (!parsed.success) fail(400, 'INVALID_REQUEST');
   const { name, teamId, fileId, resourceId, input, expectedRevision, idempotencyKey } = parsed.data;
+  if (claims.name !== name || claims.teamId !== teamId || claims.fileId !== fileId || claims.resourceId !== resourceId) fail(403, 'FORBIDDEN');
+  if (isSourcePackageOperation(name)) return runSourcePackageOperation(business, parsed.data, claims);
   const tool = tools.get(name);
-  if (!tool || claims.name !== name || claims.teamId !== teamId || claims.fileId !== fileId || claims.resourceId !== resourceId) fail(403, 'FORBIDDEN');
+  if (!tool) fail(403, 'FORBIDDEN');
   if (tool.descriptor.resource === 'none' ? fileId || resourceId : !fileId || !resourceId) fail(400, 'INVALID_RESOURCE');
   if (!input || typeof input !== 'object' || Array.isArray(input)) fail(400, 'INVALID_INPUT');
   checkActions(tool, input, claims.actions);

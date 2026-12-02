@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { json, loadBusinessService, readBody, sendError } from './server.mjs';
 import { bitosCatalog, invokeBitOS, invokePath } from './bitos-tools.mjs';
 import { createRenderer } from './render.mjs';
+import { cleanupSourcePackages } from './source-package.mjs';
 
 const defaultStaticRoot = fileURLToPath(new URL('../../dist-bitos/', import.meta.url));
 const mimeTypes = {
@@ -19,7 +20,7 @@ const mimeTypes = {
 const editorPath = '/apps/lattice/';
 
 export function createBitOSServer({ business, staticRoot = defaultStaticRoot }) {
-  return createServer({ maxHeaderSize: 16384, requestTimeout: 15000, headersTimeout: 10000 }, async (request, response) => {
+  const server = createServer({ maxHeaderSize: 16384, requestTimeout: 15000, headersTimeout: 10000 }, async (request, response) => {
     try {
       if (request.method === 'GET' && request.url === '/health') {
         await business.ready;
@@ -49,6 +50,12 @@ export function createBitOSServer({ business, staticRoot = defaultStaticRoot }) 
       sendError(response, error);
     }
   });
+  const cleanup = setInterval(() => {
+    cleanupSourcePackages(business).catch(() => console.warn('Lattice source-package cleanup failed'));
+  }, 5 * 60_000);
+  cleanup.unref();
+  server.once('close', () => clearInterval(cleanup));
+  return server;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

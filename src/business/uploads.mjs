@@ -36,7 +36,7 @@ async function openPart(store, upload) {
   return handle;
 }
 
-function validateMime(bytes, mimeType) {
+export function validateMime(bytes, mimeType) {
   const ascii = (start, end) => bytes.subarray(start, end).toString('ascii');
   if (mimeType === 'image/png' && bytes.length >= 24 && bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) {
     const width = bytes.readUInt32BE(16), height = bytes.readUInt32BE(20);
