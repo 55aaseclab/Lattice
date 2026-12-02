@@ -12,14 +12,15 @@ import { beforeCommit, isDatabase } from '../sqlite-document.mjs';
 export const sourcePackageVersion = 'lattice.source-package.v1';
 const chunkBytes = 256 * 1024;
 const manifestBytes = 1024 * 1024;
-const packageBytes = 128 * 1024 * 1024;
+const assetBytes = 128 * 1024 * 1024;
+const packageBytes = 256 * 1024 * 1024;
 const transferLifetime = 60 * 60 * 1000;
 const digestSchema = z.string().regex(/^[a-f0-9]{64}$/);
-const offsetSchema = z.number().int().min(0).max(packageBytes - 1);
+const offsetSchema = z.number().int().min(0).max(assetBytes - 1);
 const assetsSchema = z.object({
   assetId: idSchema,
   sha256: digestSchema,
-  byteLength: z.number().int().min(1).max(packageBytes),
+  byteLength: z.number().int().min(1).max(assetBytes),
   mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp', 'audio/wav', 'audio/mpeg', 'audio/ogg', 'audio/mp4']),
   rights: z.string().max(200),
   sourceLabel: z.string().max(1000),
@@ -65,7 +66,7 @@ const transferInputs = {
     packageSha256: digestSchema, sha256: digestSchema, offset: offsetSchema, length: z.number().int().min(1).max(chunkBytes),
   }).strict(),
   slides_stage_package_part: z.object({
-    packageSha256: digestSchema, sha256: digestSchema, byteLength: z.number().int().min(1).max(packageBytes),
+    packageSha256: digestSchema, sha256: digestSchema, byteLength: z.number().int().min(1).max(assetBytes),
     offset: offsetSchema, base64: z.string().max(Math.ceil(chunkBytes / 3) * 4),
   }).strict(),
   slides_restore_package: z.object({
