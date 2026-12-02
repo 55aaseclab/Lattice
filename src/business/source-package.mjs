@@ -69,9 +69,10 @@ const transferInputs = {
     packageSha256: digestSchema, sha256: digestSchema, byteLength: z.number().int().min(1).max(assetBytes),
     offset: offsetSchema, base64: z.string().max(Math.ceil(chunkBytes / 3) * 4),
   }).strict(),
-  slides_restore_package: z.object({
-    packageSha256: digestSchema, manifestBase64: z.string().max(Math.ceil(manifestBytes / 3) * 4),
-  }).strict(),
+  slides_restore_package: z.union([
+    z.object({ packageSha256: digestSchema, manifestBase64: z.string().max(Math.ceil(manifestBytes / 3) * 4) }).strict(),
+    z.object({ packageSha256: digestSchema, abort: z.literal(true) }).strict(),
+  ]),
 };
 
 export function isSourcePackageOperation(name) {
@@ -361,20 +362,49 @@ async function assembleAsset(store, key, digest, length) {
   return bytes;
 }
 
+async function abandon(store, request, claims, input, receiptKey, fingerprint, key) {
+  const result = await store.transaction(async state => {
+    bindWriteExpiry(store, claims);
+    const prior = state.receipts[receiptKey];
+    if (prior && prior.hash !== fingerprint) fail(409, 'IDEMPOTENCY_CONFLICT');
+    if (prior?.abandoned) return prior.result;
+    const id = request.resourceId;
+    const document = Object.hasOwn(state.documents, id) && state.documents[id];
+    if (document) {
+      const revisions = state.versions[id];
+      if (!prior || prior.result.resourceId !== id || document.revision !== '1'
+          || revisions?.length !== 1 || revisions[0].operation !== 'import_package') fail(409, 'ALREADY_EXISTS');
+      for (const asset of document.assets) {
+        if (state.assets[asset.id]?.deckId === id) delete state.assets[asset.id];
+      }
+      delete state.documents[id];
+      delete state.versions[id];
+    }
+    if (state.sourcePackageStages) delete state.sourcePackageStages[key];
+    const result = { resourceId: id, packageSha256: input.packageSha256, abandoned: true };
+    state.receipts[receiptKey] = { hash: fingerprint, result, abandoned: true };
+    return result;
+  });
+  await rm(stageDirectory(store, key), { recursive: true, force: true }).catch(() => {});
+  return result;
+}
+
 async function restore(store, request, claims, input) {
   requireActions(claims, ['create']);
   const idempotencyKey = parse(idSchema, request.idempotencyKey, 'IDEMPOTENCY_REQUIRED');
-  const manifest = decodeManifest(input);
-  if (manifest.notesIncluded) requireActions(claims, ['notes']);
-  if (!manifest.notesIncluded && manifest.assets.some(asset => asset.notesSensitive)) fail(403, 'NOTES_REQUIRED');
   const key = stageKey(request, input);
   const receiptKey = hash(['source-package-import', request.teamId, idempotencyKey]);
   const fingerprint = hash([request.fileId, request.resourceId, input.packageSha256]);
+  if (input.abort) return abandon(store, request, claims, input, receiptKey, fingerprint, key);
+  const manifest = decodeManifest(input);
+  if (manifest.notesIncluded) requireActions(claims, ['notes']);
+  if (!manifest.notesIncluded && manifest.assets.some(asset => asset.notesSensitive)) fail(403, 'NOTES_REQUIRED');
   const result = await store.transaction(async state => {
     bindWriteExpiry(store, claims);
     const prior = state.receipts[receiptKey];
     if (prior) {
       if (prior.hash !== fingerprint) fail(409, 'IDEMPOTENCY_CONFLICT');
+      if (prior.abandoned) fail(409, 'PACKAGE_ABANDONED');
       return prior.result;
     }
     if (Object.hasOwn(state.documents, request.resourceId)) fail(409, 'ALREADY_EXISTS');

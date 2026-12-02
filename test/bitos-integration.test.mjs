@@ -156,4 +156,16 @@ test('BitOS signatures bind tool, team, file and content while native revisions 
   const recovered = await addPart(256 * 1024, multiChunk.subarray(256 * 1024));
   assert.equal(recovered.status, 200);
   assert.equal(recovered.body.assetVerified, true);
+
+  const orphan = { ...target, fileId: 'orphan-file', resourceId: 'orphan-deck' };
+  const orphanReceipt = { ...orphan, idempotencyKey: 'transfer-orphan' };
+  assert.equal((await invoke('stage_package_part', ['create'], part, orphan)).status, 200);
+  assert.equal((await invoke('restore_package', ['create'], pack, orphanReceipt)).status, 200);
+  const abort = { packageSha256, abort: true };
+  const cancelled = await invoke('restore_package', ['create'], abort, orphanReceipt);
+  assert.equal(cancelled.body.abandoned, true);
+  assert.deepEqual(await invoke('restore_package', ['create'], abort, orphanReceipt), cancelled);
+  assert.equal((await invoke('read_deck', ['read'], {}, orphan)).status, 404);
+  assert.equal((await invoke('restore_package', ['create'], pack, orphanReceipt)).body.code, 'PACKAGE_ABANDONED');
+  assert.equal((await invoke('read_deck', ['read'], {}, target)).body.revision, '1');
 });
