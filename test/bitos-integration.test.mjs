@@ -143,4 +143,17 @@ test('BitOS signatures bind tool, team, file and content while native revisions 
   assert.equal(node.assetId, result.body.document.assets[0].id);
   assert.notEqual(node.assetId, 'garden-icon');
   assert.equal((await invoke('read_deck', ['read'])).body.revision, '3');
+
+  const multiChunk = Buffer.alloc(256 * 1024 + 16, 4);
+  const multiTarget = { ...target, fileId: 'parts-file', resourceId: 'parts-deck' };
+  const multiPart = { packageSha256, sha256: hash(multiChunk), byteLength: multiChunk.length };
+  const addPart = (offset, bytes) => invoke('stage_package_part', ['create'],
+    { ...multiPart, offset, base64: bytes.toString('base64') }, multiTarget);
+  const first = await addPart(0, multiChunk.subarray(0, 256 * 1024));
+  assert.equal(first.status, 200);
+  const failed = await addPart(256 * 1024, Buffer.alloc(16, 5));
+  assert.equal(failed.body.code, 'ASSET_DIGEST_MISMATCH');
+  const recovered = await addPart(256 * 1024, multiChunk.subarray(256 * 1024));
+  assert.equal(recovered.status, 200);
+  assert.equal(recovered.body.assetVerified, true);
 });

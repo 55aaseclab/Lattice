@@ -314,26 +314,51 @@ async function stagePart(store, request, claims, input) {
     const stages = state.sourcePackageStages ??= {};
     if (!stages[key] && Object.keys(stages).length >= 16) fail(429, 'PACKAGE_QUOTA');
     const stage = stages[key] ??= { expiresAt: now + transferLifetime, assets: {} };
-    if (Object.hasOwn(stage.assets, input.sha256) && stage.assets[input.sha256] !== input.byteLength) fail(409, 'PACKAGE_PART_CONFLICT');
-    stage.assets[input.sha256] = input.byteLength;
-    if (Object.values(stage.assets).reduce((total, length) => total + length, 0) > packageBytes) fail(413, 'PACKAGE_TOO_LARGE');
+    const asset = stage.assets[input.sha256] ??= { length: input.byteLength, offsets: {}, verified: false };
+    if (asset.length !== input.byteLength) fail(409, 'PACKAGE_PART_CONFLICT');
+    if (Object.values(stage.assets).reduce((total, entry) => total + entry.length, 0) > packageBytes) fail(413, 'PACKAGE_TOO_LARGE');
     const path = partFile(store, key, input.sha256, input.offset);
     await mkdir(join(stageDirectory(store, key), input.sha256), { recursive: true, mode: 0o700 });
     const temporary = path + '.' + randomUUID() + '.part';
+    let linked = false;
     try {
       await writeFile(temporary, bytes, { flag: 'wx', mode: 0o600 });
       try {
         await link(temporary, path);
+        linked = true;
       } catch (error) {
         if (error.code !== 'EEXIST') throw error;
         if (!(await readFile(path)).equals(bytes)) fail(409, 'PACKAGE_PART_CONFLICT');
       }
+      asset.offsets[input.offset] = true;
+      if (!asset.verified && Object.keys(asset.offsets).length === Math.ceil(asset.length / chunkBytes)) {
+        await assembleAsset(store, key, input.sha256, asset.length);
+        asset.verified = true;
+      }
+      validateLiveClaim(store, claims);
+    } catch (error) {
+      if (linked) await rm(path, { force: true });
+      throw error;
     } finally {
       await rm(temporary, { force: true });
     }
-    validateLiveClaim(store, claims);
-    return { resourceId: request.resourceId, sha256: input.sha256, offset: input.offset, byteLength: bytes.length };
+    return { resourceId: request.resourceId, sha256: input.sha256, offset: input.offset, byteLength: bytes.length,
+      assetVerified: asset.verified };
   });
+}
+
+async function assembleAsset(store, key, digest, length) {
+  const bytes = Buffer.allocUnsafe(length);
+  for (let offset = 0; offset < length; offset += chunkBytes) {
+    const chunk = await readFile(partFile(store, key, digest, offset)).catch(error => {
+      if (error.code === 'ENOENT') fail(409, 'PACKAGE_PART_MISSING');
+      throw error;
+    });
+    if (chunk.length !== Math.min(chunkBytes, length - offset)) fail(409, 'ASSET_DIGEST_MISMATCH');
+    chunk.copy(bytes, offset);
+  }
+  if (hash(bytes) !== digest) fail(409, 'ASSET_DIGEST_MISMATCH');
+  return bytes;
 }
 
 async function restore(store, request, claims, input) {
@@ -361,19 +386,9 @@ async function restore(store, request, claims, input) {
     if (canonical(source.templateIdentity) !== canonical(template)) fail(409, 'TEMPLATE_MISMATCH');
     const scaffold = await Native.scaffoldNative({ ...parameters, deckId: request.resourceId });
     for (const [digest, length] of packageAssetLengths(assets)) {
-      const stage = state.sourcePackageStages?.[key];
-      if (stage?.assets[digest] !== length) fail(409, 'PACKAGE_PART_MISSING');
-      const chunks = [];
-      for (let offset = 0; offset < length; offset += chunkBytes) {
-        const chunk = await readFile(partFile(store, key, digest, offset)).catch(error => {
-          if (error.code === 'ENOENT') fail(409, 'PACKAGE_PART_MISSING');
-          throw error;
-        });
-        if (chunk.length !== Math.min(chunkBytes, length - offset)) fail(409, 'ASSET_DIGEST_MISMATCH');
-        chunks.push(chunk);
-      }
-      const bytes = Buffer.concat(chunks, length);
-      if (hash(bytes) !== digest) fail(409, 'ASSET_DIGEST_MISMATCH');
+      const staged = state.sourcePackageStages?.[key]?.assets[digest];
+      if (staged?.length !== length || !staged.verified) fail(409, 'PACKAGE_PART_MISSING');
+      const bytes = await assembleAsset(store, key, digest, length);
       for (const asset of assets) if (asset.sha256 === digest) validateMime(bytes, asset.mimeType);
       await store.putBlob(bytes);
     }
