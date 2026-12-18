@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Lattice</title>
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./app.mjs"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>幻灯片</h1>
+        <button id="refresh" type="button">刷新</button>
+      </header>
+      <div id="create-document">
+        <label>
+          文稿名称
+          <input id="document-name" name="name" type="text" maxlength="92" required>
+        </label>
+        <button id="create" type="button">新建幻灯片</button>
+      </div>
+      <p id="status" role="status" aria-atomic="true"></p>
+      <p id="empty" hidden>还没有 Lattice 幻灯片。</p>
+      <ul id="documents" aria-label="Lattice 幻灯片"></ul>
+    </main>
+  </body>
+</html>
