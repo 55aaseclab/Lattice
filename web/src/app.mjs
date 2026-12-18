@@ -10,6 +10,11 @@ let documents = [];
 let busy = false;
 let pendingCreate;
 
+function reportCreateBusy(busy) {
+  if (!bridgeKey || window.parent === window) return;
+  window.parent.postMessage({ type: 'bitos:app-state', bridgeKey, location: {}, busy }, location.origin);
+}
+
 function call(action, args = {}) {
   return new Promise((resolve, reject) => {
     if (!bridgeKey || window.parent === window) {
@@ -100,7 +105,8 @@ function createDocument() {
       const idempotencyKey = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
       pendingCreate = { name, idempotencyKey };
     }
-    const result = await call('create', pendingCreate);
+    reportCreateBusy(true);
+    const result = await call('create', pendingCreate).finally(() => reportCreateBusy(false));
     const id = result.id ?? result.fileId;
     pendingCreate = undefined;
     input.value = '';
