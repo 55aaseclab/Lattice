@@ -1,0 +1,9 @@
+{
+  "id": "lattice",
+  "title": "Lattice",
+  "version": "1.0.0",
+  "pluginId": "p_3ddc9f27a5bc",
+  "permissions": {
+    "documentType": "lattice"
+  }
+}

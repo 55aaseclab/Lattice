@@ -18,6 +18,7 @@
     "test:provider": "node --test provider-tests/praxis-provider.check.mjs",
     "storage:migrate": "node src/migrate-sqlite.mjs",
     "build:bitos": "vite build --mode bitos",
+    "build:bitos-app": "node web/build.mjs",
     "bitos": "node src/business/bitos-server.mjs"
   },
   "engines": {

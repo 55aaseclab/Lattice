@@ -1,0 +1,35 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  --line: light-dark(#d9dedb, #434948);
+  --surface: light-dark(#f7f9f7, #262b29);
+  --accent: light-dark(#176a4d, #a3e2bf);
+  --on-accent: light-dark(#fff, #122e21);
+  --error: light-dark(#a02027, #ffb0b0);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; color: CanvasText; background: Canvas; }
+main { max-width: 50rem; margin: 0 auto; padding: 1.25rem; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+h1 { margin: 0; font-size: 1.5rem; }
+#create-document {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: .75rem;
+  margin-top: 1.25rem;
+}
+label { flex: 1 1 13rem; display: grid; gap: .35rem; min-width: 0; }
+input, button { min-height: 2.5rem; border: 1px solid var(--line); border-radius: .5rem; font: inherit; }
+input { width: 100%; padding: .4rem .65rem; color: CanvasText; background: Canvas; }
+button { padding: .45rem .75rem; color: CanvasText; background: var(--surface); cursor: pointer; }
+button:disabled { opacity: .6; cursor: default; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#create { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+#status { margin: .75rem 0; }
+#status:empty { margin: 0; }
+#status[data-error] { color: var(--error); }
+#documents { list-style: none; margin: 1rem 0 0; padding: 0; }
+#documents li + li { margin-top: .5rem; }
+#documents button { width: 100%; text-align: start; overflow-wrap: anywhere; }

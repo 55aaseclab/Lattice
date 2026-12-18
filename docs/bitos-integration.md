@@ -2,6 +2,22 @@
 
 BitOS owns the `.lattice` reference and binds its current `teamId` and `fileId` to one Lattice `resourceId`. Lattice owns source, assets, render jobs, and revision history. BitOS checks the enabled application, current team, file binding, and operation permissions before every call, including job and artifact reads. BitOS `/mcp` handles tool visibility, confirmation, and auditing.
 
+## Universal app
+
+Publish the Lattice launcher to the directory configured as BitOS's
+`BITOS_WEB_APPS_DIR`.
+
+```sh
+npm run build:bitos-app
+node publish.mjs /absolute/path/to/bitos-apps
+```
+
+After a team administrator installs Lattice, members can list and create
+slides from the Lattice tab in 万能应用. Selecting a document opens the
+editor in the BitOS document library. The launcher version lives in
+`web/manifest.json`. Each published version has a fixed asset directory,
+and the publisher updates the shared registry atomically.
+
 ## Launch and browser bridge
 
 BitOS opens its normal document route **`/doc/<encoded BitOS fileId>`**. The host checks the current file and app, then embeds **`/apps/lattice/?fileId=<encoded BitOS fileId>`** in an iframe sandboxed with `allow-scripts allow-downloads`. BitOS proxies the runtime’s launch page and hashed `/apps/lattice/assets/*` files. Module assets need `Access-Control-Allow-Origin: *` because the sandbox uses an opaque origin.
