@@ -20,6 +20,7 @@ Read native capabilities, the chosen template and slot guidance before filling t
 | `slides_create_deck` | Initialize an explicitly authorized ID with the specified native template. |
 | `slides_apply_edits` | Submit typed slot, slide-structure, note and timeline edits atomically. Use exclusive `reset_template` only for an explicit rebuild, preserving history on the same resource. |
 | `slides_list_assets` | List assets belonging to the deck and their references. An asset ID does not authorize use in other decks. |
+| `slides_stage_image` | On BitOS, stage a PNG, JPEG or WebP from standard Base64 using the current revision. Check the advertised size limit. Attach the returned ID and add the image node in one edit. |
 | `slides_create_upload` | Request a temporary upload using the actual MIME type, size and SHA-256. Do not submit host paths. |
 | `slides_write_upload_chunk` | Upload bounded base64 chunks in order with the correct offset. Retry the same chunk with its original key. |
 | `slides_finish_upload` | Confirm size, hash and format. Attach the resulting asset ID to the deck explicitly if required. |
@@ -63,6 +64,7 @@ After saving, verify the revision by reading back, run native checks, inspect th
 | `slides_create_deck` | 在明确授权 ID 上用指定原生模板初始化，不建立新的渲染系统。 |
 | `slides_apply_edits` | 按类型原子提交槽位、页结构、讲稿、时间线等编辑；显式重做才用独占`reset_template`，保留同资源历史。 |
 | `slides_list_assets` | 查询仅属于该文稿的素材及引用，素材 ID 不等于跨稿访问权。 |
+| `slides_stage_image` | 在 BitOS 中，按当前修订暂存标准 Base64 编码的 PNG、JPEG 或 WebP。核对公布的大小限制，并在同一批编辑中挂载返回的 ID 和添加图片节点。 |
 | `slides_create_upload` | 按实际 MIME、大小及 SHA-256 申请临时上传，不能传入宿主路径。 |
 | `slides_write_upload_chunk` | 按准确 offset 顺序上传有界 base64 块，同块重试使用同幂等键。 |
 | `slides_finish_upload` | 完成大小、哈希和格式验证；得到素材 ID 后仍需显式挂入文稿。 |

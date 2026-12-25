@@ -7,6 +7,7 @@ import {
 } from './schema.mjs';
 import { fail, hash } from './store.mjs';
 import { isSourcePackageOperation, runSourcePackageOperation, sourcePackageVersion } from './source-package.mjs';
+import { stageImageMaxBytes, stageImageMimeTypes } from './schema-definition.mjs';
 
 export const invokePath = '/api/bitos/invoke';
 const operations = {
@@ -15,6 +16,10 @@ const operations = {
   create_deck: {},
   read_deck: { description: 'Read one BitOS document, optionally at a specific revision or for selected slides. Speaker notes require notes permission.' },
   get_slot_guidance: {},
+  stage_image: {
+    description: 'Stage a PNG, JPEG or WebP image of up to 512 KiB from standard base64. Use the returned stagedAssetId with attach_asset and an image node in slides_apply_edits.',
+    requiredActions: ['read'],
+  },
   apply_edits: { requiredActions: ['read'] },
   preview: { description: 'Queue native PNG previews of a specific current revision. Poll slides_get_job, then retrieve images with slides_get_artifact.', requiredActions: ['read'] },
   export: { description: 'Queue a native PDF or PPTX export of a specific current revision. Poll slides_get_job for the download artifact.', requiredActions: ['read'] },
@@ -148,6 +153,7 @@ export async function invokeBitOS(business, raw, header) {
       documentSchema: result.documentSchema,
       native: result.native,
       limits: result.limits,
+      imageStaging: { maxBytes: stageImageMaxBytes, mimeTypes: stageImageMimeTypes },
       exportFormats: result.exportFormats.filter(format => ['pdf', 'pptx'].includes(format)),
     };
   }

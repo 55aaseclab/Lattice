@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -11,8 +11,10 @@ import { hash } from '../src/business/store.mjs';
 test('BitOS signatures bind tool, team, file and content while native revisions survive retries and conflicts', async t => {
   const directory = await mkdtemp(join(await realpath(tmpdir()), 'lattice-bitos-test-'));
   const key = randomBytes(32);
+  let now = Date.now();
   const business = new BusinessService({
     key, spaces: { 'team-one': join(directory, 'one.sqlite'), 'team-two': join(directory, 'two.sqlite') },
+    now: () => now,
   });
   const server = createBitOSServer({ business });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -32,7 +34,7 @@ test('BitOS signatures bind tool, team, file and content while native revisions 
     const claims = {
       v: 1, appId: 'lattice', method: 'POST', path, userId: 'person-one', clientId: 'bitos-mcp',
       teamId: request.teamId, fileId: request.fileId, resourceId: request.resourceId,
-      requestId: randomUUID(), name, actions, bodyHash: hash(raw), expiresAt: Date.now() + 20000,
+      requestId: randomUUID(), name, actions, bodyHash: hash(raw), expiresAt: now + 20000,
       ...claimOverrides,
     };
     const payload = Buffer.from(JSON.stringify(claims)).toString('base64url');
@@ -46,8 +48,13 @@ test('BitOS signatures bind tool, team, file and content while native revisions 
 
   const manifest = await fetch(base + '/api/bitos/tools').then(response => response.json());
   assert.equal(manifest.appId, 'lattice');
-  assert.equal(manifest.tools.length, 10);
   assert.equal(manifest.sourcePackage, 'lattice.source-package.v1');
+  const stage = manifest.tools.find(tool => tool.name === 'slides_stage_image');
+  assert.equal(stage.resource, 'file');
+  assert.equal(stage.action, 'update');
+  assert.equal(stage.readOnly, false);
+  assert.deepEqual(stage.requiredActions, ['read']);
+  assert.deepEqual(stage.inputSchema.required, ['fileId', 'expectedRevision', 'idempotencyKey', 'mimeType', 'data']);
   const apply = manifest.tools.find(tool => tool.name === 'slides_apply_edits');
   assert.deepEqual(apply.inputSchema.required, ['fileId', 'expectedRevision', 'idempotencyKey', 'operations']);
   assert.deepEqual(apply.requiredActions, ['read']);
@@ -65,7 +72,7 @@ test('BitOS signatures bind tool, team, file and content while native revisions 
   assert.equal((await invoke('read_deck', ['read'], {}, {}, { fileId: 'file-two' })).status, 403);
   assert.equal((await invoke('read_deck', ['read'], {}, {}, { name: 'slides_get_slot_guidance' })).status, 403);
   assert.equal((await invoke('read_deck', ['read'], {}, { teamId: 'team-two' })).status, 404);
-  assert.equal((await invoke('read_deck', ['read'], {}, {}, { expiresAt: Date.now() - 1 })).status, 401);
+  assert.equal((await invoke('read_deck', ['read'], {}, {}, { expiresAt: now - 1 })).status, 401);
   assert.equal((await invoke('read_deck', ['read'], {}, {}, {}, true)).status, 401);
   assert.equal((await invoke('read_deck', ['read'], { includeNotes: true })).status, 403);
   assert.equal((await invoke('read_deck', ['read'])).body.document.notes, undefined);
@@ -85,19 +92,46 @@ test('BitOS signatures bind tool, team, file and content while native revisions 
   assert.equal((await invoke('read_deck', ['read', 'notes'], { includeNotes: true })).body.document.notes[slideId], edits.operations[1].notes);
 
   const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA9sAAAAASUVORK5CYII=', 'base64');
+  const sha256 = hash(image);
+  const upload = { mimeType: 'image/png', data: image.toString('base64'), rights: 'synthetic', sourceLabel: 'test' };
+  const uploadOptions = { expectedRevision: '2', idempotencyKey: 'stage-garden-icon' };
+  const updateActions = ['read', 'update'];
+  assert.equal((await invoke('stage_image', ['read'], upload, uploadOptions)).status, 403);
+  assert.equal((await invoke('stage_image', ['update'], upload, uploadOptions)).status, 403);
+  assert.equal((await invoke('stage_image', updateActions, upload, { ...uploadOptions, teamId: 'team-two' })).status, 404);
+  assert.equal((await invoke('stage_image', updateActions, upload, { ...uploadOptions, expectedRevision: '1' })).body.code, 'REVISION_CONFLICT');
+  assert.equal((await invoke('stage_image', updateActions, { ...upload, mimeType: 'image/jpeg' }, uploadOptions)).body.code, 'INVALID_ASSET');
+  assert.equal((await invoke('stage_image', updateActions, { ...upload, data: 'AA' }, uploadOptions)).body.code, 'INVALID_ASSET');
+  const oversized = Buffer.alloc(512 * 1024 + 1).toString('base64');
+  assert.equal((await invoke('stage_image', updateActions, { ...upload, data: oversized }, uploadOptions)).body.code, 'ASSET_TOO_LARGE');
+
+  const staged = await invoke('stage_image', updateActions, upload, uploadOptions);
+  assert.equal(staged.status, 200, JSON.stringify(staged.body));
+  const { stagedAssetId, asset } = staged.body;
   const sourceStore = business.stores.get('team-one');
-  const sha256 = await sourceStore.putBlob(image);
-  await sourceStore.transaction(async state => {
-    const asset = { id: 'garden-icon', sha256, byteLength: image.length, mimeType: 'image/png', rights: 'synthetic', sourceLabel: 'test' };
-    state.assets[asset.id] = { ...asset, deckId: binding.resourceId, blob: sha256, staged: false };
-    state.documents[binding.resourceId].assets.push(asset);
-  });
+  assert.equal(asset.sha256, sha256);
+  assert.equal(asset.byteLength, image.length);
+  assert.deepEqual(await readFile(sourceStore.stagedImagePath(stagedAssetId)), image);
+  await assert.rejects(sourceStore.readBlob(sha256), { code: 'ENOENT' });
+  assert.equal(staged.body.revision, '2');
+  assert.deepEqual((await invoke('stage_image', updateActions, upload, uploadOptions)).body, { ...staged.body, replayed: true });
+  assert.equal((await invoke('stage_image', updateActions, { ...upload, sourceLabel: 'changed' }, uploadOptions)).body.code, 'IDEMPOTENCY_CONFLICT');
+  assert.equal((await invoke('get_artifact', ['read'], { assetId: stagedAssetId, mode: 'inline' })).status, 404);
+
   const page = (await invoke('read_deck', ['read'])).body.document.content.slides.find(slide => slide.layout === 'title-body');
-  const withPicture = await invoke('apply_edits', ['read', 'update'], {
-    operations: [{ kind: 'set_content_field', slideId: page.id, fieldPath: ['bodyNodes'],
-      value: [{ kind: 'image', assetId: 'garden-icon', alt: 'Garden icon' }] }],
-  }, { expectedRevision: '2', idempotencyKey: 'add-garden-icon' });
+  const pictureEdit = { operations: [
+    { kind: 'attach_asset', stagedAssetId },
+    { kind: 'set_content_field', slideId: page.id, fieldPath: ['bodyNodes'],
+      value: [{ kind: 'image', assetId: stagedAssetId, alt: 'Garden icon' }] },
+  ] };
+  const pictureOptions = { expectedRevision: '2', idempotencyKey: 'add-garden-icon' };
+  assert.equal((await invoke('apply_edits', updateActions, pictureEdit, pictureOptions, { userId: 'person-two' })).status, 404);
+  const withPicture = await invoke('apply_edits', updateActions, pictureEdit, pictureOptions);
   assert.equal(withPicture.status, 200, JSON.stringify(withPicture.body));
+  const attached = await invoke('get_artifact', ['read'], { assetId: stagedAssetId, mode: 'inline' });
+  assert.equal(attached.status, 200);
+  assert.deepEqual(Buffer.from(attached.body.artifact.base64, 'base64'), image);
+  assert.deepEqual((await invoke('read_deck', ['read'], { revision: '2' })).body.document.assets, []);
   const frozenOptions = { expectedRevision: '3', idempotencyKey: 'freeze-garden' };
   const source = { instanceId: 'source-instance', includeNotes: false };
   assert.equal((await invoke('freeze_package', ['read'], source, frozenOptions)).status, 403);
@@ -123,9 +157,9 @@ test('BitOS signatures bind tool, team, file and content while native revisions 
   const pack = { manifestBase64, packageSha256 };
   assert.equal((await invoke('restore_package', ['create'], pack, receipt)).body.code, 'PACKAGE_PART_MISSING');
   const part = { packageSha256, sha256, offset: 0, byteLength: image.length, base64: chunk.body.base64 };
-  const stage = await invoke('stage_package_part', ['create'], part, target);
-  assert.equal(stage.status, 200, JSON.stringify(stage.body));
-  assert.deepEqual(await invoke('stage_package_part', ['create'], part, target), stage);
+  const packageStage = await invoke('stage_package_part', ['create'], part, target);
+  assert.equal(packageStage.status, 200, JSON.stringify(packageStage.body));
+  assert.deepEqual(await invoke('stage_package_part', ['create'], part, target), packageStage);
   const corrupt = { ...part, base64: Buffer.alloc(image.length).toString('base64') };
   assert.equal((await invoke('stage_package_part', ['create'], corrupt, target)).body.code, 'PACKAGE_PART_CONFLICT');
   const [restored, replay] = await Promise.all([
@@ -141,7 +175,7 @@ test('BitOS signatures bind tool, team, file and content while native revisions 
   assert.deepEqual(result.body.document.notes, {});
   const node = result.body.document.content.slides.find(slide => slide.id === page.id).bodyNodes[0];
   assert.equal(node.assetId, result.body.document.assets[0].id);
-  assert.notEqual(node.assetId, 'garden-icon');
+  assert.notEqual(node.assetId, stagedAssetId);
   assert.equal((await invoke('read_deck', ['read'])).body.revision, '3');
 
   const multiChunk = Buffer.alloc(256 * 1024 + 16, 4);
@@ -168,4 +202,13 @@ test('BitOS signatures bind tool, team, file and content while native revisions 
   assert.equal((await invoke('read_deck', ['read'], {}, orphan)).status, 404);
   assert.equal((await invoke('restore_package', ['create'], pack, orphanReceipt)).body.code, 'PACKAGE_ABANDONED');
   assert.equal((await invoke('read_deck', ['read'], {}, target)).body.revision, '1');
+
+  const unused = await invoke('stage_image', updateActions, upload, { expectedRevision: '3', idempotencyKey: 'stage-unused' });
+  assert.equal(unused.status, 200);
+  now = unused.body.expiresAt;
+  await sourceStore.pruneStagedImages();
+  await assert.rejects(readFile(sourceStore.stagedImagePath(unused.body.stagedAssetId)), { code: 'ENOENT' });
+  await assert.rejects(readFile(sourceStore.stagedImagePath(stagedAssetId)), { code: 'ENOENT' });
+  assert.equal(Object.hasOwn((await sourceStore.read()).assets, unused.body.stagedAssetId), false);
+  assert.deepEqual(await sourceStore.readBlob(sha256), image);
 });

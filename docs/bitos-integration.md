@@ -49,6 +49,7 @@ Use a dedicated 32-byte or longer binary HMAC key shared with BitOS. Both config
 | `slides_create_deck` | `create` | `create` | Team can create a `.lattice` file |
 | `slides_read_deck` | `file` | `read` | `notes` for `includeNotes: true` |
 | `slides_get_slot_guidance` | `file` | `read` | — |
+| `slides_stage_image` | `file` | `update` | `read` |
 | `slides_apply_edits` | `file` | `update` | `read`, plus `notes` for `set_notes`, `reset_template`, `add_slide` with notes, or removing a slide that has notes |
 | `slides_preview` | `file` | `render` | `read` |
 | `slides_export` | `file` | `export` | `read`, plus `notes` for `includeNotes: true` |
@@ -56,6 +57,28 @@ Use a dedicated 32-byte or longer binary HMAC key shared with BitOS. Both config
 | `slides_get_artifact` | `file` | `read` | Current permissions for the original job or asset |
 
 For job/artifact reads BitOS can pass the currently allowed subset of `read`, `render`, `export`, `notes` for this file. The runtime checks the job or asset’s actual requirements. The initial export formats are `pdf` and `pptx`. Native template and slot descriptions come from the catalog tools.
+
+### Add an image through MCP
+
+1. Read the current document revision and the guidance for the target slide.
+2. Call `slides_stage_image` with `fileId`, `expectedRevision`, a stable
+   `idempotencyKey`, `mimeType`, and standard Base64 `data`. Optional
+   `rights` and `sourceLabel` record attribution. The input supports PNG,
+   JPEG, and WebP, up to 512 KiB of decoded image bytes. The capability
+   response reports the limit and formats under `imageStaging`.
+3. In one `slides_apply_edits` call, add an `attach_asset` operation with
+   the returned `stagedAssetId`, then write an `image` node that uses the
+   same ID as its `assetId` in a suitable content slot. Include alt text.
+   BitOS applies its existing confirmation policy to both write calls.
+4. Read the saved revision, then preview it or retrieve the attached image
+   with `slides_get_artifact`.
+
+Staging leaves the document revision intact. Only the uploader can attach
+the staged asset, only to the same document, within one hour. The runtime
+cleans up expired temporary files and retains attached images. A revision
+conflict on the edit requires reading the new current revision and
+preparing a new edit. Use a fresh key if the image needs staging again
+after expiry.
 
 ### Invocation and authorization
 

@@ -76,7 +76,7 @@ const slidesDescriptions = {
   archive_deck: 'Archive or restore one document using its current revision and stable idempotency key. This is reversible business-data archiving, not physical file deletion.',
   get_links: 'Get an authenticated viewing or presentation link for one authorized document revision. presenter requires notes permission. This does not create public access or return bearer tokens in a URL.',
 };
-const slidesTools = Object.entries(SLIDES_OPERATIONS).filter(([operation]) => operation !== 'events').map(([operation, action]) => ({
+const slidesTools = Object.entries(SLIDES_OPERATIONS).filter(([operation]) => Object.hasOwn(slidesDescriptions, operation)).map(([operation, action]) => ({
   name: `slides_${operation}`, appId: 'slides', operation, action,
   description: slidesDescriptions[operation],
   requiredActions: ['preview', 'lint', 'export', 'prepare_audio', 'render_video', 'review', 'budget'].includes(operation) ? ['read', ...(['review', 'budget'].includes(operation) ? ['notes'] : []), ...(['render_video', 'lint'].includes(operation) ? ['render'] : []), ...(operation === 'render_video' ? ['export'] : [])] : [],

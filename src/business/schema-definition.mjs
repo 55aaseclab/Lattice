@@ -1,3 +1,6 @@
+export const stageImageMaxBytes = 512 * 1024;
+export const stageImageMimeTypes = ['image/png', 'image/jpeg', 'image/webp'];
+
 export function createBusinessSchema(z) {
 
 const idSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/);
@@ -37,6 +40,12 @@ const inputs = Object.freeze({
   create_deck: z.object({ title, templateId: slug, templateVars: templateVarsSchema.default({}), language: z.enum(['zh-CN','en']).default('zh-CN') }).strict(),
   apply_edits: z.object({ operations: z.array(editOperationSchema).min(1).max(50).refine(operations => !operations.some(edit => edit.kind === 'reset_template') || operations.length === 1, 'Template reset must be the only edit') }).strict(),
   list_assets: z.object(page).strict(),
+  stage_image: z.object({
+    mimeType: z.enum(stageImageMimeTypes),
+    data: z.string().max(4 * Math.ceil(stageImageMaxBytes / 3)).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+    rights: z.string().max(1000).default('unknown'),
+    sourceLabel: z.string().max(1000).default(''),
+  }).strict(),
   create_upload: z.object({ mimeType: z.enum(['image/png','image/jpeg','image/webp','audio/wav','audio/mpeg','audio/ogg','audio/mp4']), byteLength: z.number().int().min(1).max(128 * 1024 * 1024), sha256: z.string().regex(/^[a-f0-9]{64}$/), rights: z.string().max(1000).default('unknown'), sourceLabel: z.string().max(1000).default('') }).strict(),
   write_upload_chunk: z.object({ uploadId: idSchema, offset: z.number().int().nonnegative(), data: z.string().max(1_400_000).regex(/^[A-Za-z0-9+/]+={0,2}$/) }).strict(),
   finish_upload: z.object({ uploadId: idSchema }).strict(),
@@ -62,10 +71,10 @@ const inputs = Object.freeze({
   get_links: z.object({ revision: revisionSchema.optional(), view: z.enum(['view','present','presenter']).default('view') }).strict(),
   events: z.object({ after: z.number().int().nonnegative().default(0) }).strict(),
 });
-const OPERATIONS = Object.freeze({ get_capabilities:'read',get_media_catalog:'read',get_template:'read',get_slot_guidance:'read',list_decks:'read',read_deck:'read',create_deck:'create',apply_edits:'update',list_assets:'read',create_upload:'update',write_upload_chunk:'update',finish_upload:'update',import_asset:'update',remove_asset:'update',preview:'render',check:'read',validate:'read',lint:'read',budget:'read',export:'export',prepare_audio:'render',render_video:'render',review:'render',get_job:'read',cancel_job:'read',retry_job:'read',get_artifact:'read',list_revisions:'read',restore_revision:'update',set_content_lock:'manage_lock',archive_deck:'delete',get_links:'read',events:'read' });
+const OPERATIONS = Object.freeze({ get_capabilities:'read',get_media_catalog:'read',get_template:'read',get_slot_guidance:'read',list_decks:'read',read_deck:'read',create_deck:'create',apply_edits:'update',list_assets:'read',stage_image:'update',create_upload:'update',write_upload_chunk:'update',finish_upload:'update',import_asset:'update',remove_asset:'update',preview:'render',check:'read',validate:'read',lint:'read',budget:'read',export:'export',prepare_audio:'render',render_video:'render',review:'render',get_job:'read',cancel_job:'read',retry_job:'read',get_artifact:'read',list_revisions:'read',restore_revision:'update',set_content_lock:'manage_lock',archive_deck:'delete',get_links:'read',events:'read' });
 const NO_RESOURCE = new Set(['get_capabilities','get_media_catalog','get_template','list_decks','events']);
 const DOCUMENT_WRITES = new Set(['create_deck','apply_edits','remove_asset','restore_revision','set_content_lock','archive_deck']);
-const SNAPSHOT_OPERATIONS = new Set(['create_upload','import_asset','preview','check','validate','lint','budget','export','prepare_audio','render_video','review']);
+const SNAPSHOT_OPERATIONS = new Set(['stage_image','create_upload','import_asset','preview','check','validate','lint','budget','export','prepare_audio','render_video','review']);
 const KEYED_OPERATIONS = new Set([...DOCUMENT_WRITES,...SNAPSHOT_OPERATIONS,'cancel_job','retry_job','write_upload_chunk','finish_upload']);
 const TOOL_DESCRIPTIONS = Object.freeze({
   get_capabilities:'Discover the actual native Lattice template, layout, component, palette, animation, audio, video and audience catalogs. Templates, themes and skills are immutable; capabilities are adapted from Lattice instead of a separate slide model.',
