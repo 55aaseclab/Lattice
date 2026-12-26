@@ -7,6 +7,7 @@ import {
 } from './schema.mjs';
 import { fail, hash } from './store.mjs';
 import { isSourcePackageOperation, runSourcePackageOperation, sourcePackageVersion } from './source-package.mjs';
+import { stageImageMaxBytes, stageImageMimeTypes } from './schema-definition.mjs';
 
 export const invokePath = '/api/bitos/invoke';
 const operations = {
@@ -15,9 +16,17 @@ const operations = {
   create_deck: {},
   read_deck: { description: 'Read one BitOS document, optionally at a specific revision or for selected slides. Speaker notes require notes permission.' },
   get_slot_guidance: {},
+  stage_image: {
+    description: 'Stage a PNG, JPEG or WebP image of up to 512 KiB from standard base64. Use the returned stagedAssetId with attach_asset and an image node in slides_apply_edits.',
+    requiredActions: ['read'],
+  },
   apply_edits: { requiredActions: ['read'] },
-  preview: { description: 'Queue native PNG previews of a specific current revision. Poll slides_get_job, then retrieve images with slides_get_artifact.', requiredActions: ['read'] },
+  preview: { description: 'Queue native PNG previews of a specific current revision. Poll slides_get_job for the BitOS page links or retrieve PNGs with slides_get_artifact.', requiredActions: ['read'] },
   export: { description: 'Queue a native PDF or PPTX export of a specific current revision. Poll slides_get_job for the download artifact.', requiredActions: ['read'] },
+  get_preview_reference: {
+    description: 'Read your latest successful preview of the current document revision, with its slide ID and BitOS page link.',
+    requiredActions: ['read'],
+  },
   get_job: { description: 'Read the status and artifacts of a render job for this file.' },
   get_artifact: { description: 'Read metadata, inline bytes, or a bounded byte range of an artifact or attached asset for this file.' },
 };
@@ -141,6 +150,17 @@ export async function invokeBitOS(business, raw, header) {
     grantId: hash([teamId, fileId ?? null, claims.userId, claims.clientId]),
     expiresAt: claims.expiresAt, authorizationExpiresAt: claims.authorizationExpiresAt,
   });
+  const previewPath = slideId => `/doc/${encodeURIComponent(fileId)}?latticeSlide=${encodeURIComponent(slideId)}`;
+  if (tool.operation === 'get_job' && result.kind === 'preview' && result.status === 'succeeded') {
+    result.artifacts = (result.artifacts ?? []).map(artifact => {
+      const slideId = artifact.slideId ?? artifact.fileName?.match(/^([a-z0-9][a-z0-9-]{0,79})\.png$/)?.[1];
+      return slideId ? { ...artifact, slideId, previewPath: previewPath(slideId) } : artifact;
+    });
+    if (result.artifacts[0]?.previewPath) result.previewPath = result.artifacts[0].previewPath;
+  }
+  if (tool.operation === 'get_preview_reference' && result.preview) {
+    result.preview.previewPath = previewPath(result.preview.slideId);
+  }
   if (tool.operation === 'get_artifact') delete result.artifact.downloadUrl;
   if (tool.operation === 'get_capabilities') {
     return {
@@ -148,6 +168,7 @@ export async function invokeBitOS(business, raw, header) {
       documentSchema: result.documentSchema,
       native: result.native,
       limits: result.limits,
+      imageStaging: { maxBytes: stageImageMaxBytes, mimeTypes: stageImageMimeTypes },
       exportFormats: result.exportFormats.filter(format => ['pdf', 'pptx'].includes(format)),
     };
   }

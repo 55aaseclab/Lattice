@@ -294,7 +294,7 @@ export function bootDeckPortal({
   } else if (presenterMode && !embedded) {
     renderPresenterApp(appElement, selectedDeck);
   } else {
-    renderDeckApp(appElement, selectedDeck, { embedded: Boolean(embedded) });
+    renderDeckApp(appElement, selectedDeck, { embedded: Boolean(embedded), slideId: embedded?.slideId });
     if (pdfRendererMode) installPdfExportRenderer();
     else installDeckMenus({
       deck: selectedDeck,

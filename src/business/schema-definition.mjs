@@ -1,3 +1,6 @@
+export const stageImageMaxBytes = 512 * 1024;
+export const stageImageMimeTypes = ['image/png', 'image/jpeg', 'image/webp'];
+
 export function createBusinessSchema(z) {
 
 const idSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/);
@@ -17,6 +20,13 @@ const editOperationSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('reset_template'), templateId: slug, templateVars: templateVarsSchema.default({}), reason: z.string().trim().min(1).max(1000) }).strict(),
   z.object({ kind: z.literal('set_metadata'), patch: metadata }).strict(),
   z.object({ kind: z.literal('set_content_field'), slideId: slug, fieldPath: path, value: nativeData }).strict(),
+  z.object({
+    kind: z.literal('change_slide_layout'),
+    slideId: slug,
+    layout: slug,
+    fields: z.record(field, nativeData).default({}).describe('Target layout fields to add or override. The slide ID and stops are preserved.'),
+    dropFields: z.array(field).max(100).default([]).describe('Exact droppedFields reported by slides_get_slot_guidance for this slide and target layout.'),
+  }).strict(),
   z.object({ kind: z.literal('add_slide'), slide: nativeSlideSchema, afterSlideId: slug.nullable().optional() }).strict(),
   z.object({ kind: z.literal('remove_slide'), slideId: slug }).strict(),
   z.object({ kind: z.literal('reorder_slides'), slideIds: ids }).strict(),
@@ -31,12 +41,21 @@ const inputs = Object.freeze({
   get_capabilities: z.object({}).strict(),
   get_media_catalog: z.object({}).strict(),
   get_template: z.object({ templateId: slug }).strict(),
-  get_slot_guidance: z.object({ slideId: slug.optional() }).strict(),
+  get_slot_guidance: z.object({
+    slideId: slug.optional(),
+    targetLayout: slug.optional().describe('With slideId, report which fields carry over to this native layout and which must be dropped or supplied. For a cover, try title-slide.'),
+  }).strict(),
   list_decks: z.object(page).strict(),
   read_deck: z.object({ revision: revisionSchema.optional(), slideIds: z.array(slug).max(100).optional(), includeNotes: z.boolean().default(false) }).strict(),
   create_deck: z.object({ title, templateId: slug, templateVars: templateVarsSchema.default({}), language: z.enum(['zh-CN','en']).default('zh-CN') }).strict(),
   apply_edits: z.object({ operations: z.array(editOperationSchema).min(1).max(50).refine(operations => !operations.some(edit => edit.kind === 'reset_template') || operations.length === 1, 'Template reset must be the only edit') }).strict(),
   list_assets: z.object(page).strict(),
+  stage_image: z.object({
+    mimeType: z.enum(stageImageMimeTypes),
+    data: z.string().max(4 * Math.ceil(stageImageMaxBytes / 3)).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+    rights: z.string().max(1000).default('unknown'),
+    sourceLabel: z.string().max(1000).default(''),
+  }).strict(),
   create_upload: z.object({ mimeType: z.enum(['image/png','image/jpeg','image/webp','audio/wav','audio/mpeg','audio/ogg','audio/mp4']), byteLength: z.number().int().min(1).max(128 * 1024 * 1024), sha256: z.string().regex(/^[a-f0-9]{64}$/), rights: z.string().max(1000).default('unknown'), sourceLabel: z.string().max(1000).default('') }).strict(),
   write_upload_chunk: z.object({ uploadId: idSchema, offset: z.number().int().nonnegative(), data: z.string().max(1_400_000).regex(/^[A-Za-z0-9+/]+={0,2}$/) }).strict(),
   finish_upload: z.object({ uploadId: idSchema }).strict(),
@@ -51,6 +70,7 @@ const inputs = Object.freeze({
   prepare_audio: z.object({ kind: z.enum(['narration','bgm']), engine: z.enum(['kokoro','piper']).optional(), voice: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/).optional(), speed: z.number().min(0.5).max(2).optional(), style: slug.optional(), seed: z.number().int().nonnegative().max(2147483647).optional(), volume: z.number().min(0).max(1).optional(), sourceAssetId: idSchema.optional() }).strict(),
   render_video: z.object({ operation: z.enum(['plan','doctor','still','render','subtitles','chapters']).default('render'), backend: z.enum(['remotion','hyperframes']).default('remotion'), route: slug.optional(), frame: z.number().int().nonnegative().max(10000000).optional(), frames: z.array(z.number().int().nonnegative().max(10000000)).max(100).optional() }).strict(),
   review: z.object({ operation: z.enum(['pack','review','verify','personas','session_init','session_append','session_check']).default('pack'), personas: z.array(slug).min(1).max(2).optional(), round: z.number().int().min(1).max(100).optional(), stills: z.enum(['none','full']).default('none'), review: nativeData.optional(), reviews: z.array(nativeData).max(6).optional(), sessionJobId: idSchema.optional(), packJobId: idSchema.optional(), reviewJobIds: z.array(idSchema).max(6).optional(), improvements: nativeData.optional(), conclusion: nativeData.optional(), packHash: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict(),
+  get_preview_reference: z.object({}).strict(),
   get_job: z.object({ jobId: idSchema }).strict(),
   cancel_job: z.object({ jobId: idSchema }).strict(),
   retry_job: z.object({ jobId: idSchema }).strict(),
@@ -62,17 +82,17 @@ const inputs = Object.freeze({
   get_links: z.object({ revision: revisionSchema.optional(), view: z.enum(['view','present','presenter']).default('view') }).strict(),
   events: z.object({ after: z.number().int().nonnegative().default(0) }).strict(),
 });
-const OPERATIONS = Object.freeze({ get_capabilities:'read',get_media_catalog:'read',get_template:'read',get_slot_guidance:'read',list_decks:'read',read_deck:'read',create_deck:'create',apply_edits:'update',list_assets:'read',create_upload:'update',write_upload_chunk:'update',finish_upload:'update',import_asset:'update',remove_asset:'update',preview:'render',check:'read',validate:'read',lint:'read',budget:'read',export:'export',prepare_audio:'render',render_video:'render',review:'render',get_job:'read',cancel_job:'read',retry_job:'read',get_artifact:'read',list_revisions:'read',restore_revision:'update',set_content_lock:'manage_lock',archive_deck:'delete',get_links:'read',events:'read' });
+const OPERATIONS = Object.freeze({ get_capabilities:'read',get_media_catalog:'read',get_template:'read',get_slot_guidance:'read',list_decks:'read',read_deck:'read',create_deck:'create',apply_edits:'update',list_assets:'read',stage_image:'update',create_upload:'update',write_upload_chunk:'update',finish_upload:'update',import_asset:'update',remove_asset:'update',preview:'render',check:'read',validate:'read',lint:'read',budget:'read',export:'export',prepare_audio:'render',render_video:'render',review:'render',get_preview_reference:'render',get_job:'read',cancel_job:'read',retry_job:'read',get_artifact:'read',list_revisions:'read',restore_revision:'update',set_content_lock:'manage_lock',archive_deck:'delete',get_links:'read',events:'read' });
 const NO_RESOURCE = new Set(['get_capabilities','get_media_catalog','get_template','list_decks','events']);
 const DOCUMENT_WRITES = new Set(['create_deck','apply_edits','remove_asset','restore_revision','set_content_lock','archive_deck']);
-const SNAPSHOT_OPERATIONS = new Set(['create_upload','import_asset','preview','check','validate','lint','budget','export','prepare_audio','render_video','review']);
+const SNAPSHOT_OPERATIONS = new Set(['stage_image','create_upload','import_asset','preview','check','validate','lint','budget','export','prepare_audio','render_video','review']);
 const KEYED_OPERATIONS = new Set([...DOCUMENT_WRITES,...SNAPSHOT_OPERATIONS,'cancel_job','retry_job','write_upload_chunk','finish_upload']);
 const TOOL_DESCRIPTIONS = Object.freeze({
   get_capabilities:'Discover the actual native Lattice template, layout, component, palette, animation, audio, video and audience catalogs. Templates, themes and skills are immutable; capabilities are adapted from Lattice instead of a separate slide model.',
   get_template:'Read a native template and its slot guidance, variables, layouts and depth budgets. Use the returned field guidance before authoring; no template code can be changed.',
-  get_slot_guidance:'Read the current native document slot guidance and bounded editable field paths. Fields stay in the native template content structure; do not invent a new element or layout schema.',
+  get_slot_guidance:'Read native template layouts and editable fields. The simple-light cover uses title-slide. Pass slideId and targetLayout to find preserved, dropped and required fields before changing one slide layout.',
   create_deck:'Scaffold one authorized native Lattice document from an existing immutable template. The trusted native scaffold supplies its actual content, notes, manifest and template identity.',
-  apply_edits:'Apply a bounded atomic batch of native content-slot, structure, notes, timeline or palette edits. Nested field paths must stay within an actual native content slot. Never supply HTML, code, CSS, file paths, template source or a whole-document replacement. Requires current revision and stable idempotency key. An explicit reset_template must be the only edit, requires read/update/notes, scaffolds a new native version and preserves previous history and artifacts.',
+  apply_edits:'Apply a bounded atomic batch of native content-slot, structure, notes, timeline or palette edits. For change_slide_layout, use the layoutEdit operation from slides_get_slot_guidance and set fields to add or update target values. The slide ID, notes and timeline are preserved. Nested field paths must stay within an actual native content slot. Never supply HTML, code, CSS, file paths, template source or a whole-document replacement. Requires current revision and stable idempotency key. An explicit reset_template must be the only edit, requires read/update/notes, scaffolds a new native version and preserves previous history and artifacts.',
   validate:'Start native structural validation for an immutable document revision.',
   budget:'Run the native template depth-budget checks for an immutable document revision.',
   prepare_audio:'Run the existing native narration or background-music workflow in an isolated materialized snapshot. Choose actual catalog voices/presets; no arbitrary command, provider, model or filesystem path is accepted.',

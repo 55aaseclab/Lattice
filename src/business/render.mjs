@@ -164,6 +164,11 @@ export function createRenderer({ executablePath, launchOptions = {} } = {}) {
       else if (format === 'png') for (const [index, id] of slideOrder.entries()) {
         ensureActive();
         await page.evaluate(({ index, stopId }) => LatticeBusinessRuntime.showSlide(index, stopId), { index, stopId: options.stopId });
+        const slideNumber = original.content.slides.findIndex(slide => slide.id === id) + 1;
+        await page.evaluate(slideNumber => {
+          const label = window.__latticeReveal.getCurrentSlide()?.querySelector('.slide-page-number');
+          if (label) label.textContent = String(slideNumber);
+        }, slideNumber);
         artifacts.push({ buffer: await page.screenshot({ type: 'png', animations: 'disabled' }), mimeType: 'image/png', format: 'png', fileName: `${id}.png`, slideId: id });
       } else if (format === 'pdf') {
         stage = 'native-pdf';

@@ -52,6 +52,9 @@ export function createBitOSServer({ business, staticRoot = defaultStaticRoot }) 
   });
   const cleanup = setInterval(() => {
     cleanupSourcePackages(business).catch(() => console.warn('Lattice source-package cleanup failed'));
+    for (const store of business.stores.values()) {
+      store.pruneStagedImages().catch(() => console.warn('Lattice staged image cleanup failed'));
+    }
   }, 5 * 60_000);
   cleanup.unref();
   server.once('close', () => clearInterval(cleanup));

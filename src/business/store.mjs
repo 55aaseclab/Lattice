@@ -1,10 +1,11 @@
 import { isDatabase, readDocument, writeDocument, hasDocument, transaction as databaseTransaction, beforeCommit } from '../sqlite-document.mjs';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFile, writeFile, rename, mkdir, rm, lstat, open, copyFile, chmod } from 'node:fs/promises';
+import { readFile, writeFile, rename, mkdir, rm, lstat, open, copyFile, chmod, readdir } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { inputs, DOCUMENT_WRITES, KEYED_OPERATIONS, SNAPSHOT_OPERATIONS } from './schema.mjs';
+import { stageImageMaxBytes } from './schema-definition.mjs';
 import * as Native from '@55aaseclab/lattice-cli/authoring';
 import { getNativeMediaCatalog, assertVideoBackendAvailable } from '@55aaseclab/lattice-cli/authoring/media';
 import { createUpload, writeUploadChunk, finishUpload } from './uploads.mjs';
@@ -14,6 +15,7 @@ export const fail = (status, code, message = code, details = {}) => { throw Obje
 const normalized = value => Array.isArray(value) ? value.map(normalized) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, normalized(value[key])])) : value;
 export const hash = value => createHash('sha256').update(Buffer.isBuffer(value) ? value : typeof value === 'string' ? value : JSON.stringify(normalized(value))).digest('hex');
 const clone = value => structuredClone(value);
+const stagedImageLifetime = 60 * 60 * 1000;
 const empty = () => ({ schemaVersion: 1, cursor: 0, documents: {}, versions: {}, receipts: {}, jobs: {}, assets: {}, uploads: {}, artifacts: {}, events: [] });
 const permitted = (claims, id) => claims.resources.includes('*') || claims.resources.includes(id);
 const grants = claims => new Set(claims.actionsGranted || [claims.action]);
@@ -47,6 +49,20 @@ async function validateDocument(document) {
   while (stack.length) { const value = stack.pop(); if (!value || typeof value !== 'object') continue; if (value.kind === 'image' && !assets.has(value.assetId)) fail(400, 'UNKNOWN_ASSET'); for (const child of Object.values(value)) if (child && typeof child === 'object') stack.push(child); }
 }
 function assertRevision(document, expected) { if (document.revision !== expected) fail(409, 'REVISION_CONFLICT', 'Read the current revision before retrying', { currentRevision: document.revision }); }
+function planLayoutChange(slide, targetLayout, layouts) {
+  if (!Object.hasOwn(layouts, targetLayout)) fail(400, 'UNKNOWN_SLIDE_LAYOUT');
+  const target = layouts[targetLayout];
+  const preservedFields = Object.keys(slide).filter(key => key !== 'layout' && target.fields.includes(key)).sort();
+  const droppedFields = Object.keys(slide).filter(key => !target.fields.includes(key)).sort();
+  return {
+    slideId: slide.id,
+    sourceLayout: slide.layout,
+    targetLayout,
+    preservedFields,
+    droppedFields,
+    requiredFields: target.required.filter(key => key !== 'layout' && !preservedFields.includes(key)).sort(),
+  };
+}
 function contentFingerprint(document) { const value = clone(document); for (const field of ['revision', 'updatedAt', 'locked', 'lockFingerprint', 'archived']) delete value[field]; return hash(value); }
 const notesFingerprint = document => hash(isNative(document) ? document.notes || {} : document.slides.map(s => [s.id, s.notes]));
 
@@ -103,6 +119,7 @@ export class SlidesStore {
     request = { ...request, input: parse(request.operation, request.input) };
     if (request.resourceId && !permitted(claims, request.resourceId)) fail(404, 'NOT_FOUND');
     const operation = request.operation;
+    if (operation === 'stage_image') requireActions(claims, ['read', 'update']);
     if (KEYED_OPERATIONS.has(operation)) {
       if (!request.idempotencyKey) fail(428, 'IDEMPOTENCY_REQUIRED');
       let jobId;
@@ -114,6 +131,7 @@ export class SlidesStore {
         if (prior) { if (prior.hash !== requestHash) fail(409, 'IDEMPOTENCY_CONFLICT'); if (prior.result.resourceId && !permitted(claims, prior.result.resourceId)) fail(404, 'NOT_FOUND'); return { ...prior.result, replayed: true }; }
         let response;
         if (DOCUMENT_WRITES.has(operation)) response = await this.edit(state, request, claims);
+        else if (operation === 'stage_image') response = await this.stageImage(state, request, claims);
         else if (operation === 'create_upload') { const document = documentAt(state,request); requireNative(document); assertRevision(document,request.expectedRevision); response = await createUpload(state,request,claims,this); }
         else if (operation === 'write_upload_chunk') response = await writeUploadChunk(state,request,claims,this);
         else if (operation === 'finish_upload') response = await finishUpload(state,request,claims,this);
@@ -142,10 +160,38 @@ export class SlidesStore {
       if (request.input.slideIds) { visible.content.slides = visible.content.slides.filter(slide => request.input.slideIds.includes(slide.id)); if (visible.notes) visible.notes = Object.fromEntries(Object.entries(visible.notes).filter(([id]) => request.input.slideIds.includes(id))); projection.slideDefinitions = projection.slideDefinitions.filter(slide => request.input.slideIds.includes(slide.id)); projection.manifest.routes.main = projection.slideDefinitions.map(slide => slide.id); }
       return { resourceId: document.deckId, revision: document.revision, document: visible, projection };
     }
-    if (operation === 'get_slot_guidance') { requireNative(document); const guidance = Native.getNativeSlotGuidance(document.templateId); const slides = document.content.slides.filter(slide => !request.input.slideId || slide.id === request.input.slideId); if (!slides.length) fail(404, 'NOT_FOUND'); return { resourceId: document.deckId, revision: document.revision, ...guidance, slides: slides.map(slide => ({ id: slide.id, layout: slide.layout, fields: guidance.layouts[slide.layout].fields })) }; }
+    if (operation === 'get_slot_guidance') {
+      requireNative(document);
+      const { slideId, targetLayout } = request.input;
+      if (targetLayout && !slideId) fail(400, 'INVALID_INPUT');
+      const guidance = Native.getNativeSlotGuidance(document.templateId);
+      const slides = document.content.slides.filter(slide => !slideId || slide.id === slideId);
+      if (!slides.length) fail(404, 'NOT_FOUND');
+      const layoutChange = targetLayout && planLayoutChange(slides[0], targetLayout, guidance.layouts);
+      return {
+        resourceId: document.deckId,
+        revision: document.revision,
+        ...(layoutChange ? {
+          layoutChange,
+          layoutEdit: { kind: 'change_slide_layout', slideId, layout: targetLayout, dropFields: layoutChange.droppedFields },
+        } : {}),
+        ...guidance,
+        slides: slides.map(slide => ({ id: slide.id, layout: slide.layout, fields: guidance.layouts[slide.layout].fields })),
+      };
+    }
     if (operation === 'list_assets') return { resourceId: document.deckId, revision: document.revision, ...paginate(document.assets.map(a => clone(a)), request.input) };
     if (operation === 'list_revisions') return { resourceId: document.deckId, ...paginate((state.versions[document.deckId] || []).slice().reverse().map(v => ({ revision: v.revision, createdAt: v.createdAt, operation: v.operation, slideCount: slidesOf(v.document).length, model: v.document.schema || 'slides.document.v1', provenance: v.provenance || null })), request.input) };
     if (operation === 'get_links') { if (request.input.view === 'presenter') requireActions(claims, ['notes']); return { resourceId: document.deckId, revision: document.revision, url: `/apps/slides/?deck=${encodeURIComponent(`${claims.spaceId}:${document.deckId}`)}&slidesSpace=${encodeURIComponent(claims.spaceId)}&slidesResource=${encodeURIComponent(document.deckId)}&revision=${document.revision}${request.input.view === 'presenter' ? '&presenter=1' : request.input.view === 'present' ? '&present=1' : ''}` }; }
+    if (operation === 'get_preview_reference') {
+      requireActions(claims, ['read', 'render']);
+      const job = Object.values(state.jobs).findLast(job => job.deckId === document.deckId
+        && job.userId === claims.userId && job.kind === 'preview' && job.status === 'succeeded'
+        && job.document.revision === document.revision && job.artifacts?.length);
+      const artifact = job?.artifacts[0];
+      const slideId = artifact?.slideId ?? artifact?.fileName?.match(/^([a-z0-9][a-z0-9-]{0,79})\.png$/)?.[1];
+      const preview = slideId && slideIds(document).includes(slideId) ? { jobId: job.id, slideId } : null;
+      return { resourceId: document.deckId, revision: document.revision, preview };
+    }
     if (operation === 'get_job') { const job = this.job(state, request, claims); return this.jobView(job); }
     if (operation === 'get_artifact') return this.artifact(state, request, claims);
     fail(400, 'UNKNOWN_OPERATION');
@@ -173,7 +219,23 @@ export class SlidesStore {
     if (operation === 'restore_revision') { const snapshot = state.versions[id]?.find(value => value.revision === input.revision); if (!snapshot) fail(404, 'NOT_FOUND'); requireNative(snapshot.document); if (notesFingerprint(document) !== notesFingerprint(snapshot.document)) requireActions(claims, ['notes']); const revision = document.revision; document = clone(snapshot.document); document.revision = revision; document.locked = false; delete document.lockFingerprint; delete document.contentLock; }
     if (operation === 'set_content_lock') { requireActions(claims, ['manage_lock']); document.locked = input.mode === 'freeze'; if (document.locked) { const projection = await Native.projectNative(document, { includeNotes: true }); document.contentLock = createContentLockRecord(document.content, projection.manifest, document.notes, projection.slideDefinitions.map(slide => slide.html), { deckId: document.deckId, reason: input.reason }); document.lockFingerprint = document.contentLock.fingerprint.compositeHash; } else { delete document.lockFingerprint; delete document.contentLock; } }
     if (operation === 'archive_deck') document.archived = input.archived;
-    if (isNative(document)) { await validateDocument(document); if (operation === 'apply_edits' && input.operations.some(edit => ['set_timeline','attach_audio_artifact'].includes(edit.kind) || edit.kind === 'set_content_field' && edit.fieldPath[0] === 'stops')) await Native.projectNative(document, { includeNotes: true }); }
+    if (isNative(document)) {
+      await validateDocument(document);
+      if (operation === 'apply_edits' && input.operations.some(edit =>
+        ['set_timeline', 'attach_audio_artifact', 'change_slide_layout'].includes(edit.kind) ||
+        (edit.kind === 'set_content_field' && edit.fieldPath[0] === 'stops')
+      )) await Native.projectNative(document, { includeNotes: true });
+    }
+    if (operation === 'apply_edits') {
+      for (const { stagedAssetId } of input.operations.filter(edit => edit.kind === 'attach_asset')) {
+        const asset = state.assets[stagedAssetId];
+        if (!asset.stagedBy) continue;
+        const bytes = await readFile(this.stagedImagePath(asset.id));
+        if (hash(bytes) !== asset.sha256) fail(500, 'ARTIFACT_CORRUPT');
+        await this.putBlob(bytes);
+        delete asset.stagedBy;
+      }
+    }
     document.revision = String(Number(document.revision) + 1); document.updatedAt = new Date(this.now()).toISOString();
     const provenance = Native.buildProvenanceRecord({ command: `mcp.${operation}`, actor: hash([claims.userId,claims.clientId]).slice(0,24), when: document.updatedAt, deck: document.deckId, reason: reset?.reason || input.reason || null, sourceMap: null, inputs: { sha256: before ? contentFingerprint(before) : null, revision: before?.revision || null }, outputs: { sha256: contentFingerprint(document), revision: document.revision }, gate: { permitted: true, contentLockedBefore: before?.locked || false, templateId: document.templateId || null }, lockUpdate: operation === 'set_content_lock' ? input.mode : null });
     state.documents[id] = document; if (!Object.hasOwn(state.versions,id)) state.versions[id] = [];
@@ -193,13 +255,37 @@ export class SlidesStore {
       for (const segment of [first,...rest].slice(0,-1)) { if (!target || typeof target !== 'object' || !Object.hasOwn(target,segment)) fail(400, 'UNKNOWN_CONTENT_SLOT'); target = target[segment]; }
       const last = edit.fieldPath.at(-1); if (!target || typeof target !== 'object' || Array.isArray(target) && (typeof last !== 'number' || last > target.length)) fail(400, 'UNKNOWN_CONTENT_SLOT'); target[last] = clone(edit.value);
     }
+    else if (edit.kind === 'change_slide_layout') {
+      if (document.archived) fail(409, 'DECK_ARCHIVED');
+      const { layouts } = Native.getNativeSlotGuidance(document.templateId);
+      const plan = planLayoutChange(slide, edit.layout, layouts);
+      const confirmedDrops = [...edit.dropFields].sort();
+      if (confirmedDrops.length !== plan.droppedFields.length ||
+          confirmedDrops.some((field, index) => field !== plan.droppedFields[index])) {
+        fail(409, 'LAYOUT_DROP_FIELDS_MISMATCH');
+      }
+      const targetFields = layouts[edit.layout].fields;
+      if (Object.keys(edit.fields).some(field => ['id', 'layout', 'stops'].includes(field) || !targetFields.includes(field))) {
+        fail(400, 'UNKNOWN_CONTENT_SLOT');
+      }
+      const retained = Object.fromEntries(plan.preservedFields.map(field => [field, slide[field]]));
+      const replacement = { ...retained, ...clone(edit.fields), layout: edit.layout };
+      document.content.slides[document.content.slides.indexOf(slide)] = replacement;
+    }
     else if (edit.kind === 'add_slide') { if (slideIds(document).includes(edit.slide.id)) fail(409, 'ALREADY_EXISTS'); const ids = slideIds(document); const index = edit.afterSlideId === null ? 0 : edit.afterSlideId === undefined ? ids.length : ids.indexOf(edit.afterSlideId) + 1; if (edit.afterSlideId && index === 0) fail(404, 'NOT_FOUND'); document.content.slides.splice(index,0,clone(edit.slide)); document.notes[edit.slide.id] = ''; }
     else if (edit.kind === 'remove_slide') { if (document.notes[edit.slideId]) requireActions(claims,['notes']); document.content.slides = document.content.slides.filter(value => value.id !== edit.slideId); delete document.notes[edit.slideId]; if (document.timeline?.slides) delete document.timeline.slides[edit.slideId]; if (document.manifest.timeline?.slides) delete document.manifest.timeline.slides[edit.slideId]; }
     else if (edit.kind === 'reorder_slides') { const ids = slideIds(document); if (edit.slideIds.length !== ids.length || new Set(edit.slideIds).size !== ids.length || edit.slideIds.some(id => !ids.includes(id))) fail(400,'INVALID_SLIDE_ORDER'); document.content.slides = edit.slideIds.map(id => document.content.slides.find(value => value.id === id)); }
     else if (edit.kind === 'set_palette') { if (!Native.getNativeCatalog().palettes.some(palette => palette.id === edit.paletteId)) fail(400,'INVALID_PALETTE'); document.paletteId = edit.paletteId; }
     else if (edit.kind === 'set_timeline') document.timeline = clone(edit.timeline);
     else if (edit.kind === 'set_notes') { requireActions(claims,['notes']); document.notes[edit.slideId] = edit.notes; }
-    else if (edit.kind === 'attach_asset') { const asset = state.assets[edit.stagedAssetId]; if (!asset || asset.deckId !== document.deckId || !asset.staged || asset.expiresAt < this.now()) fail(404,'NOT_FOUND'); if (document.assets.some(value => value.id === asset.id)) fail(409,'ALREADY_EXISTS'); asset.staged = false; document.assets.push(this.assetView(asset)); }
+    else if (edit.kind === 'attach_asset') {
+      const asset = state.assets[edit.stagedAssetId];
+      if (!asset || asset.deckId !== document.deckId || !asset.staged || asset.expiresAt <= this.now() ||
+          (asset.stagedBy && asset.stagedBy !== claims.userId)) fail(404, 'NOT_FOUND');
+      if (document.assets.some(value => value.id === asset.id)) fail(409, 'ALREADY_EXISTS');
+      asset.staged = false;
+      document.assets.push(this.assetView(asset));
+    }
     else if (edit.kind === 'attach_audio_artifact' || edit.kind === 'set_review_session') {
       const job = this.job(state,{resourceId:document.deckId,input:{jobId:edit.jobId}},claims); if (job.status !== 'succeeded') fail(409,'JOB_NOT_COMPLETE'); if (job.document.revision !== document.revision) fail(409,'REVISION_CONFLICT');
       if (edit.kind === 'set_review_session') { if (job.kind !== 'review' || !job.report?.session) fail(400,'INVALID_REVIEW_RESULT'); document.reviewSession = clone(job.report.session); }
@@ -304,7 +390,7 @@ export class SlidesStore {
         for (const item of result.artifacts || []) {
           const {blob,byteLength} = await this.artifactBlob(item), id = randomUUID();
           const nativePath = typeof item.nativePath === 'string' && item.nativePath.length <= 1000 && /^[A-Za-z0-9._/-]+$/.test(item.nativePath) && !item.nativePath.startsWith('/') && !item.nativePath.split('/').includes('..') ? item.nativePath : undefined;
-          const artifact = { artifactId:id,deckId:job.deckId,jobId,format:item.format,mimeType:item.mimeType,fileName:String(item.fileName || `slides.${item.format}`).replace(/[^A-Za-z0-9_.-]/g,'_'),byteLength,sha256:blob,blob,createdAt:new Date(this.now()).toISOString(),fidelityWarnings:result.fidelityWarnings || [],...(nativePath?{nativePath}:{}),...(item.role?{role:item.role}:{}) };
+          const artifact = { artifactId:id,deckId:job.deckId,jobId,format:item.format,mimeType:item.mimeType,fileName:String(item.fileName || `slides.${item.format}`).replace(/[^A-Za-z0-9_.-]/g,'_'),byteLength,sha256:blob,blob,createdAt:new Date(this.now()).toISOString(),fidelityWarnings:result.fidelityWarnings || [],...(nativePath?{nativePath}:{}),...(item.slideId?{slideId:item.slideId}:{}),...(item.role?{role:item.role}:{}) };
           state.artifacts[id] = artifact; current.artifacts.push({...artifact,blob:undefined});
         }
         if (result.report !== undefined) current.report = clone(result.report);
@@ -313,17 +399,71 @@ export class SlidesStore {
     } catch (error) { await this.transaction(state => { const current = state.jobs[jobId]; if (current) { current.status = controller.signal.aborted || current.status === 'cancelling' ? 'cancelled' : 'failed'; current.error = { code: /^[A-Z_]{1,100}$/.test(error.code || '') ? error.code : 'RENDER_FAILED', retryable: error.retryable === true }; if (error.nativeReport !== undefined) current.report = clone(error.nativeReport); } }).catch(() => {}); }
     finally { if (timer) clearInterval(timer); this.running.delete(jobId); if (typeof result?.cleanup === 'function') { try { await result.cleanup(); } catch {} } }
   }
+  async stageImage(state, request, claims) {
+    const document = documentAt(state, request);
+    requireNative(document);
+    assertRevision(document, request.expectedRevision);
+    if (document.archived) fail(409, 'DECK_ARCHIVED');
+    if (document.locked) fail(423, 'CONTENT_LOCKED');
+
+    const { data, mimeType, rights, sourceLabel } = request.input;
+    const buffer = Buffer.from(data, 'base64');
+    if (buffer.length > stageImageMaxBytes) fail(413, 'ASSET_TOO_LARGE');
+    if (buffer.toString('base64') !== data) fail(400, 'INVALID_ASSET');
+
+    const asset = await this.buildStagedAsset(document.deckId, buffer, mimeType, { rights, sourceLabel }, claims.userId);
+    state.assets[asset.id] = asset;
+    return {
+      resourceId: document.deckId, revision: document.revision, stagedAssetId: asset.id,
+      expiresAt: asset.expiresAt, asset: this.assetView(asset),
+    };
+  }
+
+  stagedImageDirectory() { return join(this.blobs, '.staged-images', this.spaceId); }
+  stagedImagePath(id) { return join(this.stagedImageDirectory(), id); }
+
+  async pruneStagedImages() {
+    const files = await readdir(this.stagedImageDirectory()).catch(error => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    if (!files.length) return;
+    await this.transaction(async state => {
+      for (const id of files) {
+        if (!/^[0-9a-f-]{36}$/.test(id)) continue;
+        const asset = state.assets[id];
+        const path = this.stagedImagePath(id);
+        if (!asset) {
+          // An interrupted staging may leave a file before its metadata commits.
+          const info = await lstat(path).catch(error => {
+            if (error.code === 'ENOENT') return null;
+            throw error;
+          });
+          if (!info || info.mtimeMs + stagedImageLifetime > this.now()) continue;
+        } else if (asset.staged) {
+          if (!asset.stagedBy || asset.expiresAt > this.now()) continue;
+          delete state.assets[id];
+        }
+        await rm(path, { force: true });
+      }
+    });
+  }
+
   async importAsset(job) {
     const source = job.options.source; let buffer;
     if (source.kind === 'inline') { buffer = Buffer.from(source.data, 'base64'); if (buffer.length > 1048576 || buffer.toString('base64') !== source.data) fail(400, 'INVALID_ASSET'); }
     else { const state = await this.read(), upload = state.uploads[source.uploadId]; if (!upload || upload.deckId !== job.deckId || upload.userId !== job.userId || upload.clientId !== job.clientId || !upload.blob || upload.expiresAt <= this.now()) fail(404, 'NOT_FOUND'); buffer = await this.readBlob(upload.blob); source.mimeType = upload.mimeType; }
-    const wave = source.mimeType === 'audio/wav' && buffer.length >= 44 && buffer.toString('ascii',0,4) === 'RIFF' && buffer.toString('ascii',8,12) === 'WAVE';
-    const mp3 = source.mimeType === 'audio/mpeg' && buffer.length >= 4 && (buffer.toString('ascii',0,3) === 'ID3' || buffer[0] === 255 && (buffer[1] & 224) === 224);
-    const m4a = source.mimeType === 'audio/mp4' && buffer.length >= 16 && buffer.toString('ascii',4,8) === 'ftyp';
-    const ogg = source.mimeType === 'audio/ogg' && buffer.length >= 27 && buffer.toString('ascii',0,4) === 'OggS';
-    if (source.mimeType.startsWith('audio/') && !(wave || mp3 || ogg || m4a)) fail(400,'INVALID_ASSET');
+    return { asset: await this.buildStagedAsset(job.deckId, buffer, source.mimeType, job.options) };
+  }
+
+  async buildStagedAsset(deckId, buffer, mimeType, { rights, sourceLabel }, stagedBy) {
+    const wave = mimeType === 'audio/wav' && buffer.length >= 44 && buffer.toString('ascii',0,4) === 'RIFF' && buffer.toString('ascii',8,12) === 'WAVE';
+    const mp3 = mimeType === 'audio/mpeg' && buffer.length >= 4 && (buffer.toString('ascii',0,3) === 'ID3' || buffer[0] === 255 && (buffer[1] & 224) === 224);
+    const m4a = mimeType === 'audio/mp4' && buffer.length >= 16 && buffer.toString('ascii',4,8) === 'ftyp';
+    const ogg = mimeType === 'audio/ogg' && buffer.length >= 27 && buffer.toString('ascii',0,4) === 'OggS';
+    if (mimeType.startsWith('audio/') && !(wave || mp3 || ogg || m4a)) fail(400,'INVALID_ASSET');
     const png = buffer.length >= 24 && buffer.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])); const jpeg = buffer.length >= 4 && buffer[0] === 255 && buffer[1] === 216 && buffer.at(-2) === 255 && buffer.at(-1) === 217; const webp = buffer.length >= 16 && buffer.toString('ascii',0,4) === 'RIFF' && buffer.toString('ascii',8,12) === 'WEBP';
-    if (source.mimeType === 'image/png' && !png || source.mimeType === 'image/jpeg' && !jpeg || source.mimeType === 'image/webp' && !webp) fail(400, 'INVALID_ASSET');
+    if (mimeType === 'image/png' && !png || mimeType === 'image/jpeg' && !jpeg || mimeType === 'image/webp' && !webp) fail(400, 'INVALID_ASSET');
     let width, height;
     if (png) { if (buffer.toString('ascii', 12, 16) !== 'IHDR') fail(400, 'INVALID_ASSET'); width = buffer.readUInt32BE(16); height = buffer.readUInt32BE(20); }
     if (jpeg) {
@@ -347,8 +487,21 @@ export class SlidesStore {
       else if (type === 'VP8 ' && buffer.length >= 30 && buffer[23] === 0x9D && buffer[24] === 0x01 && buffer[25] === 0x2A) { width = buffer.readUInt16LE(26) & 0x3FFF; height = buffer.readUInt16LE(28) & 0x3FFF; }
       else if (type === 'VP8L' && buffer.length >= 25 && buffer[20] === 0x2F) { const bits = buffer.readUInt32LE(21); width = 1 + (bits & 0x3FFF); height = 1 + ((bits >>> 14) & 0x3FFF); }
     }
-    if (!source.mimeType.startsWith('audio/') && (!width || !height)) fail(400, 'INVALID_ASSET');
+    if (!mimeType.startsWith('audio/') && (!width || !height)) fail(400, 'INVALID_ASSET');
     if (width > 8192 || height > 8192 || width * height > 32000000) fail(400, 'ASSET_PIXEL_LIMIT');
-    const blob = await this.putBlob(buffer), id = randomUUID(); return { asset: { id, deckId: job.deckId, mimeType: source.mimeType, byteLength: buffer.length, sha256: blob, blob, rights: job.options.rights, sourceLabel: job.options.sourceLabel, staged: true, expiresAt: this.now() + 3600000 } };
+    const id = randomUUID();
+    let blob;
+    if (stagedBy) {
+      await mkdir(this.stagedImageDirectory(), { recursive: true, mode: 0o700 });
+      await writeFile(this.stagedImagePath(id), buffer, { flag: 'wx', mode: 0o600 });
+      blob = hash(buffer);
+    } else {
+      blob = await this.putBlob(buffer);
+    }
+    return {
+      id, deckId, mimeType, byteLength: buffer.length, sha256: blob, blob,
+      rights, sourceLabel, staged: true, expiresAt: this.now() + stagedImageLifetime,
+      ...(stagedBy ? { stagedBy } : {}),
+    };
   }
 }
