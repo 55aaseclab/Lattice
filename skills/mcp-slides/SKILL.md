@@ -13,12 +13,12 @@ Read native capabilities, the chosen template and slot guidance before filling t
 | --- | --- |
 | `slides_get_capabilities` | Discover actual templates, components, exports and limitations before authoring. |
 | `slides_get_media_catalog` | Check the real voices, music, media engines and dependencies. Report missing configuration. |
-| `slides_get_template` | Check the requested template ID, variables, version and slots. Keep the native template identity. |
-| `slides_get_slot_guidance` | Read the exact field definitions, format and depth budgets before editing a slot. |
+| `slides_get_template` | Check the template ID, variables, version, slots and sample layouts. Use the native `title-slide` for a Simple Light cover. |
+| `slides_get_slot_guidance` | Read field definitions and depth budgets. Pass `slideId` and `targetLayout` to check fields that carry over, need removal, or need values. |
 | `slides_list_decks` | Discover authorized decks and revisions. Do not enumerate unknown spaces or speaker-note content. |
 | `slides_read_deck` | Read the identified deck and required slides. Speaker notes require independent notes permission. |
 | `slides_create_deck` | Initialize an explicitly authorized ID with the specified native template. |
-| `slides_apply_edits` | Submit typed slot, slide-structure, note and timeline edits atomically. Use exclusive `reset_template` only for an explicit rebuild, preserving history on the same resource. |
+| `slides_apply_edits` | Submit typed edits atomically. Use the `layoutEdit` from the guidance for a single-page layout change and supply any new values in `fields`. Use exclusive `reset_template` only for an explicit rebuild. |
 | `slides_list_assets` | List assets belonging to the deck and their references. An asset ID does not authorize use in other decks. |
 | `slides_stage_image` | On BitOS, stage a PNG, JPEG or WebP from standard Base64 using the current revision. Check the advertised size limit. Attach the returned ID and add the image node in one edit. |
 | `slides_create_upload` | Request a temporary upload using the actual MIME type, size and SHA-256. Do not submit host paths. |
@@ -57,12 +57,12 @@ After saving, verify the revision by reading back, run native checks, inspect th
 |---|---|
 | `slides_get_capabilities` | 制作前发现实际模板、组件、导出能力及限制，不能凭旧记忆发明接口。 |
 | `slides_get_media_catalog` | 查询实际声音、音乐及媒体引擎和依赖，未配置能力如实报告。 |
-| `slides_get_template` | 核对用户选定模板 ID、变量、版本和槽位；保留其原生身份。 |
-| `slides_get_slot_guidance` | 编辑前读取精确字段、格式和深度预算，按槽位填内容。 |
+| `slides_get_template` | 核对选定模板 ID、变量、版本、槽位和示例。Simple Light 封面用原生 `title-slide`。 |
+| `slides_get_slot_guidance` | 读取字段和深度预算。传 `slideId` 和 `targetLayout` 查换版时可保留、须舍弃和须补充的字段。 |
 | `slides_list_decks` | 发现当前获授权文稿与修订号，不列出未知空间或讲稿内容。 |
 | `slides_read_deck` | 读取目标文稿及所需页；讲稿仅在有独立 notes 权限时读取。 |
 | `slides_create_deck` | 在明确授权 ID 上用指定原生模板初始化，不建立新的渲染系统。 |
-| `slides_apply_edits` | 按类型原子提交槽位、页结构、讲稿、时间线等编辑；显式重做才用独占`reset_template`，保留同资源历史。 |
+| `slides_apply_edits` | 原子提交编辑。单页换版使用指引返回的 `layoutEdit`，用 `fields` 补充新内容。整稿重做用独占 `reset_template`。 |
 | `slides_list_assets` | 查询仅属于该文稿的素材及引用，素材 ID 不等于跨稿访问权。 |
 | `slides_stage_image` | 在 BitOS 中，按当前修订暂存标准 Base64 编码的 PNG、JPEG 或 WebP。核对公布的大小限制，并在同一批编辑中挂载返回的 ID 和添加图片节点。 |
 | `slides_create_upload` | 按实际 MIME、大小及 SHA-256 申请临时上传，不能传入宿主路径。 |

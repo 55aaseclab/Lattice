@@ -58,6 +58,33 @@ Use a dedicated 32-byte or longer binary HMAC key shared with BitOS. Both config
 
 For job/artifact reads BitOS can pass the currently allowed subset of `read`, `render`, `export`, `notes` for this file. The runtime checks the job or asset’s actual requirements. The initial export formats are `pdf` and `pptx`. Native template and slot descriptions come from the catalog tools.
 
+### Change a slide layout through MCP
+
+Use `slides_get_template` for the template's native page layouts and sample
+slides. The Simple Light cover uses `title-slide` with `title` and `subtitle`.
+Call `slides_get_slot_guidance` with `slideId` and `targetLayout` to read the
+current revision and the fields that carry over, need removal, or need values.
+
+Pass the returned `layoutEdit` in `slides_apply_edits` as a
+`change_slide_layout` operation. Set `fields` to add or update target
+fields. The revision and `dropFields` must match the guidance read. The
+runtime preserves the slide's position, ID, stops, notes, and timeline.
+Attached assets remain available to the deck. A stale revision or a
+changed list of dropped fields rejects the edit batch.
+
+The following operation changes a split layout whose only incompatible
+fields are `leftNodes` and `rightNodes`.
+
+```json
+{
+  "kind": "change_slide_layout",
+  "slideId": "welcome",
+  "layout": "title-slide",
+  "fields": { "title": "55AA Security Lab", "subtitle": "入职培训" },
+  "dropFields": ["leftNodes", "rightNodes"]
+}
+```
+
 ### Add an image through MCP
 
 1. Read the current document revision and the guidance for the target slide.

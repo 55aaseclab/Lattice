@@ -49,6 +49,20 @@ async function validateDocument(document) {
   while (stack.length) { const value = stack.pop(); if (!value || typeof value !== 'object') continue; if (value.kind === 'image' && !assets.has(value.assetId)) fail(400, 'UNKNOWN_ASSET'); for (const child of Object.values(value)) if (child && typeof child === 'object') stack.push(child); }
 }
 function assertRevision(document, expected) { if (document.revision !== expected) fail(409, 'REVISION_CONFLICT', 'Read the current revision before retrying', { currentRevision: document.revision }); }
+function planLayoutChange(slide, targetLayout, layouts) {
+  if (!Object.hasOwn(layouts, targetLayout)) fail(400, 'UNKNOWN_SLIDE_LAYOUT');
+  const target = layouts[targetLayout];
+  const preservedFields = Object.keys(slide).filter(key => key !== 'layout' && target.fields.includes(key)).sort();
+  const droppedFields = Object.keys(slide).filter(key => !target.fields.includes(key)).sort();
+  return {
+    slideId: slide.id,
+    sourceLayout: slide.layout,
+    targetLayout,
+    preservedFields,
+    droppedFields,
+    requiredFields: target.required.filter(key => key !== 'layout' && !preservedFields.includes(key)).sort(),
+  };
+}
 function contentFingerprint(document) { const value = clone(document); for (const field of ['revision', 'updatedAt', 'locked', 'lockFingerprint', 'archived']) delete value[field]; return hash(value); }
 const notesFingerprint = document => hash(isNative(document) ? document.notes || {} : document.slides.map(s => [s.id, s.notes]));
 
@@ -146,7 +160,25 @@ export class SlidesStore {
       if (request.input.slideIds) { visible.content.slides = visible.content.slides.filter(slide => request.input.slideIds.includes(slide.id)); if (visible.notes) visible.notes = Object.fromEntries(Object.entries(visible.notes).filter(([id]) => request.input.slideIds.includes(id))); projection.slideDefinitions = projection.slideDefinitions.filter(slide => request.input.slideIds.includes(slide.id)); projection.manifest.routes.main = projection.slideDefinitions.map(slide => slide.id); }
       return { resourceId: document.deckId, revision: document.revision, document: visible, projection };
     }
-    if (operation === 'get_slot_guidance') { requireNative(document); const guidance = Native.getNativeSlotGuidance(document.templateId); const slides = document.content.slides.filter(slide => !request.input.slideId || slide.id === request.input.slideId); if (!slides.length) fail(404, 'NOT_FOUND'); return { resourceId: document.deckId, revision: document.revision, ...guidance, slides: slides.map(slide => ({ id: slide.id, layout: slide.layout, fields: guidance.layouts[slide.layout].fields })) }; }
+    if (operation === 'get_slot_guidance') {
+      requireNative(document);
+      const { slideId, targetLayout } = request.input;
+      if (targetLayout && !slideId) fail(400, 'INVALID_INPUT');
+      const guidance = Native.getNativeSlotGuidance(document.templateId);
+      const slides = document.content.slides.filter(slide => !slideId || slide.id === slideId);
+      if (!slides.length) fail(404, 'NOT_FOUND');
+      const layoutChange = targetLayout && planLayoutChange(slides[0], targetLayout, guidance.layouts);
+      return {
+        resourceId: document.deckId,
+        revision: document.revision,
+        ...(layoutChange ? {
+          layoutChange,
+          layoutEdit: { kind: 'change_slide_layout', slideId, layout: targetLayout, dropFields: layoutChange.droppedFields },
+        } : {}),
+        ...guidance,
+        slides: slides.map(slide => ({ id: slide.id, layout: slide.layout, fields: guidance.layouts[slide.layout].fields })),
+      };
+    }
     if (operation === 'list_assets') return { resourceId: document.deckId, revision: document.revision, ...paginate(document.assets.map(a => clone(a)), request.input) };
     if (operation === 'list_revisions') return { resourceId: document.deckId, ...paginate((state.versions[document.deckId] || []).slice().reverse().map(v => ({ revision: v.revision, createdAt: v.createdAt, operation: v.operation, slideCount: slidesOf(v.document).length, model: v.document.schema || 'slides.document.v1', provenance: v.provenance || null })), request.input) };
     if (operation === 'get_links') { if (request.input.view === 'presenter') requireActions(claims, ['notes']); return { resourceId: document.deckId, revision: document.revision, url: `/apps/slides/?deck=${encodeURIComponent(`${claims.spaceId}:${document.deckId}`)}&slidesSpace=${encodeURIComponent(claims.spaceId)}&slidesResource=${encodeURIComponent(document.deckId)}&revision=${document.revision}${request.input.view === 'presenter' ? '&presenter=1' : request.input.view === 'present' ? '&present=1' : ''}` }; }
@@ -177,7 +209,13 @@ export class SlidesStore {
     if (operation === 'restore_revision') { const snapshot = state.versions[id]?.find(value => value.revision === input.revision); if (!snapshot) fail(404, 'NOT_FOUND'); requireNative(snapshot.document); if (notesFingerprint(document) !== notesFingerprint(snapshot.document)) requireActions(claims, ['notes']); const revision = document.revision; document = clone(snapshot.document); document.revision = revision; document.locked = false; delete document.lockFingerprint; delete document.contentLock; }
     if (operation === 'set_content_lock') { requireActions(claims, ['manage_lock']); document.locked = input.mode === 'freeze'; if (document.locked) { const projection = await Native.projectNative(document, { includeNotes: true }); document.contentLock = createContentLockRecord(document.content, projection.manifest, document.notes, projection.slideDefinitions.map(slide => slide.html), { deckId: document.deckId, reason: input.reason }); document.lockFingerprint = document.contentLock.fingerprint.compositeHash; } else { delete document.lockFingerprint; delete document.contentLock; } }
     if (operation === 'archive_deck') document.archived = input.archived;
-    if (isNative(document)) { await validateDocument(document); if (operation === 'apply_edits' && input.operations.some(edit => ['set_timeline','attach_audio_artifact'].includes(edit.kind) || edit.kind === 'set_content_field' && edit.fieldPath[0] === 'stops')) await Native.projectNative(document, { includeNotes: true }); }
+    if (isNative(document)) {
+      await validateDocument(document);
+      if (operation === 'apply_edits' && input.operations.some(edit =>
+        ['set_timeline', 'attach_audio_artifact', 'change_slide_layout'].includes(edit.kind) ||
+        (edit.kind === 'set_content_field' && edit.fieldPath[0] === 'stops')
+      )) await Native.projectNative(document, { includeNotes: true });
+    }
     if (operation === 'apply_edits') {
       for (const { stagedAssetId } of input.operations.filter(edit => edit.kind === 'attach_asset')) {
         const asset = state.assets[stagedAssetId];
@@ -206,6 +244,23 @@ export class SlidesStore {
       let target = slide;
       for (const segment of [first,...rest].slice(0,-1)) { if (!target || typeof target !== 'object' || !Object.hasOwn(target,segment)) fail(400, 'UNKNOWN_CONTENT_SLOT'); target = target[segment]; }
       const last = edit.fieldPath.at(-1); if (!target || typeof target !== 'object' || Array.isArray(target) && (typeof last !== 'number' || last > target.length)) fail(400, 'UNKNOWN_CONTENT_SLOT'); target[last] = clone(edit.value);
+    }
+    else if (edit.kind === 'change_slide_layout') {
+      if (document.archived) fail(409, 'DECK_ARCHIVED');
+      const { layouts } = Native.getNativeSlotGuidance(document.templateId);
+      const plan = planLayoutChange(slide, edit.layout, layouts);
+      const confirmedDrops = [...edit.dropFields].sort();
+      if (confirmedDrops.length !== plan.droppedFields.length ||
+          confirmedDrops.some((field, index) => field !== plan.droppedFields[index])) {
+        fail(409, 'LAYOUT_DROP_FIELDS_MISMATCH');
+      }
+      const targetFields = layouts[edit.layout].fields;
+      if (Object.keys(edit.fields).some(field => ['id', 'layout', 'stops'].includes(field) || !targetFields.includes(field))) {
+        fail(400, 'UNKNOWN_CONTENT_SLOT');
+      }
+      const retained = Object.fromEntries(plan.preservedFields.map(field => [field, slide[field]]));
+      const replacement = { ...retained, ...clone(edit.fields), layout: edit.layout };
+      document.content.slides[document.content.slides.indexOf(slide)] = replacement;
     }
     else if (edit.kind === 'add_slide') { if (slideIds(document).includes(edit.slide.id)) fail(409, 'ALREADY_EXISTS'); const ids = slideIds(document); const index = edit.afterSlideId === null ? 0 : edit.afterSlideId === undefined ? ids.length : ids.indexOf(edit.afterSlideId) + 1; if (edit.afterSlideId && index === 0) fail(404, 'NOT_FOUND'); document.content.slides.splice(index,0,clone(edit.slide)); document.notes[edit.slide.id] = ''; }
     else if (edit.kind === 'remove_slide') { if (document.notes[edit.slideId]) requireActions(claims,['notes']); document.content.slides = document.content.slides.filter(value => value.id !== edit.slideId); delete document.notes[edit.slideId]; if (document.timeline?.slides) delete document.timeline.slides[edit.slideId]; if (document.manifest.timeline?.slides) delete document.manifest.timeline.slides[edit.slideId]; }

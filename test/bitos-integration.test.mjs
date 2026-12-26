@@ -211,4 +211,95 @@ test('BitOS signatures bind tool, team, file and content while native revisions 
   await assert.rejects(readFile(sourceStore.stagedImagePath(stagedAssetId)), { code: 'ENOENT' });
   assert.equal(Object.hasOwn((await sourceStore.read()).assets, unused.body.stagedAssetId), false);
   assert.deepEqual(await sourceStore.readBlob(sha256), image);
+
+  const layoutBinding = { fileId: 'layout-file', resourceId: 'layout-deck' };
+  const layoutRequest = (expectedRevision, idempotencyKey) => ({ ...layoutBinding, expectedRevision, idempotencyKey });
+  const layoutDeck = await invoke('create_deck', ['create'], create,
+    { ...layoutBinding, idempotencyKey: 'create-layout-deck' });
+  assert.equal(layoutDeck.status, 200);
+  const overviewId = layoutDeck.body.slideIds[1];
+  const layoutImage = await invoke('stage_image', updateActions, upload, layoutRequest('1', 'stage-layout-image'));
+  assert.equal(layoutImage.status, 200);
+  const layoutAssetId = layoutImage.body.stagedAssetId;
+  const stops = ['open', 'detail'];
+  const timeline = {
+    schema: 'lattice.timeline.v1',
+    slides: { [overviewId]: { durationFrames: 30, stops: { open: { frame: 0 }, detail: { frame: 12 } } } },
+  };
+  const speakerNote = 'Explain the two parts of the exercise.';
+  const layoutSetup = await invoke('apply_edits', ['read', 'update', 'notes'], { operations: [
+    { kind: 'attach_asset', stagedAssetId: layoutAssetId },
+    { kind: 'set_content_field', slideId: overviewId, fieldPath: ['bodyNodes'],
+      value: [{ kind: 'image', assetId: layoutAssetId, alt: 'Garden icon' }] },
+    { kind: 'set_content_field', slideId: overviewId, fieldPath: ['stops'], value: stops },
+    { kind: 'set_notes', slideId: overviewId, notes: speakerNote },
+    { kind: 'set_timeline', timeline },
+  ] }, layoutRequest('1', 'setup-layout-deck'));
+  assert.equal(layoutSetup.status, 200, JSON.stringify(layoutSetup.body));
+
+  // Imported documents can retain a manifest timeline alongside the current document timeline.
+  const manifestTimeline = structuredClone(timeline);
+  manifestTimeline.slides[overviewId].durationFrames = 36;
+  await sourceStore.transaction(state => {
+    state.documents[layoutBinding.resourceId].manifest.timeline = manifestTimeline;
+  });
+
+  const titlePage = 'title-slide';
+  const guideInput = { slideId: overviewId, targetLayout: titlePage };
+  const guide = await invoke('get_slot_guidance', ['read'], guideInput, layoutBinding);
+  assert.equal(guide.status, 200, JSON.stringify(guide.body));
+  assert.deepEqual(guide.body.layoutChange, {
+    slideId: overviewId, sourceLayout: 'title-body', targetLayout: titlePage,
+    preservedFields: ['id', 'stops', 'title'], droppedFields: ['body', 'bodyNodes'], requiredFields: [],
+  });
+  assert.deepEqual(guide.body.layoutEdit, {
+    kind: 'change_slide_layout', slideId: overviewId, layout: titlePage, dropFields: ['body', 'bodyNodes'],
+  });
+  assert.equal((await invoke('get_slot_guidance', ['read'], { targetLayout: titlePage }, layoutBinding)).body.code,
+    'INVALID_INPUT');
+  assert.equal((await invoke('get_slot_guidance', ['read'], guideInput, { ...layoutBinding, teamId: 'team-two' })).status, 404);
+
+  const { dropFields: plannedDrops, ...plannedChange } = guide.body.layoutEdit;
+  const change = { ...plannedChange, fields: { title: 'Community Garden', subtitle: 'New member training' } };
+  const layoutEdits = dropFields => ({ operations: [
+    { kind: 'set_metadata', patch: { title: 'Training outline' } },
+    { ...change, ...(dropFields === undefined ? {} : { dropFields }) },
+  ] });
+  const changeOptions = layoutRequest('2', 'change-overview-layout');
+  for (const dropFields of [undefined, ['body'], ['body', 'bodyNodes', 'title']]) {
+    const declined = await invoke('apply_edits', updateActions, layoutEdits(dropFields), changeOptions);
+    assert.equal(declined.status, 409, JSON.stringify(declined.body));
+    assert.equal(declined.body.code, 'LAYOUT_DROP_FIELDS_MISMATCH');
+  }
+  const overwriteStops = { operations: [
+    { ...change, fields: { ...change.fields, stops: ['static'] }, dropFields: ['body', 'bodyNodes'] },
+  ] };
+  assert.equal((await invoke('apply_edits', updateActions, overwriteStops, changeOptions)).body.code, 'UNKNOWN_CONTENT_SLOT');
+  const beforeLayoutChange = await invoke('read_deck', ['read', 'notes'], { includeNotes: true }, layoutBinding);
+  assert.equal(beforeLayoutChange.body.revision, '2');
+  assert.equal(beforeLayoutChange.body.document.title, create.title);
+  assert.equal(beforeLayoutChange.body.document.content.slides[1].layout, 'title-body');
+  assert.equal(beforeLayoutChange.body.document.notes[overviewId], speakerNote);
+
+  const explicit = layoutEdits([...plannedDrops].reverse());
+  assert.equal((await invoke('apply_edits', ['read'], explicit, changeOptions)).status, 403);
+  const switched = await invoke('apply_edits', updateActions, explicit, changeOptions);
+  assert.equal(switched.status, 200, JSON.stringify(switched.body));
+  assert.equal(switched.body.revision, '3');
+  assert.deepEqual(switched.body.slideIds, layoutDeck.body.slideIds);
+  assert.equal((await invoke('apply_edits', updateActions, explicit, changeOptions)).body.replayed, true);
+  assert.equal((await invoke('apply_edits', updateActions, explicit, layoutRequest('2', 'stale-overview-layout'))).body.code,
+    'REVISION_CONFLICT');
+  const savedLayout = await invoke('read_deck', ['read', 'notes'], { includeNotes: true }, layoutBinding);
+  assert.equal(savedLayout.status, 200);
+  const { document, projection } = savedLayout.body;
+  assert.deepEqual(document.content.slides[1], { id: overviewId, layout: titlePage, ...change.fields, stops });
+  assert.deepEqual(document.notes, beforeLayoutChange.body.document.notes);
+  assert.deepEqual(document.assets, beforeLayoutChange.body.document.assets);
+  assert.deepEqual(document.timeline, timeline);
+  assert.deepEqual(document.manifest.timeline, manifestTimeline);
+  const rendered = projection.slideDefinitions.find(slide => slide.id === overviewId);
+  assert.equal(rendered.durationFrames, 30);
+  assert.match(rendered.html, /<h1>Community Garden<\/h1>/);
+  assert.match(rendered.html, /New member training/);
 });
