@@ -15,7 +15,7 @@ import { initSlideEditor } from "./editor.js";
 import { installDimensionInspection } from "../inspect/dimension-overlay.js";
 import { installRenderedInspection } from "../inspect/index.js";
 
-export function renderDeckApp(container, deckDefinition, { embedded = false } = {}) {
+export function renderDeckApp(container, deckDefinition, { embedded = false, slideId } = {}) {
   const deckUrl = new URL(window.location.href);
   const editMode = !embedded && deckUrl.searchParams.get("edit") === "1";
   const gridOverlayParam = deckUrl.searchParams.get("grid") === "1";
@@ -268,14 +268,16 @@ export function renderDeckApp(container, deckDefinition, { embedded = false } = 
   // CLI navigate slides programmatically instead of racing Reveal's own
   // hash/writeURL management with external location.hash writes.
   window.__latticeReveal = deck;
-  deck.initialize();
   deck.on("ready", async (event) => {
+    const index = slideId ? deckDefinition.slideDefinitions.findIndex(slide => slide.id === slideId) : -1;
+    if (index >= 0 && index !== deck.getIndices().h) deck.slide(index);
+    const currentSlide = deck.getCurrentSlide() ?? event.currentSlide;
     updateCanvasSlideNumbers();
-    updateMeta(event.currentSlide);
-    updateNotes(event.currentSlide);
+    updateMeta(currentSlide);
+    updateNotes(currentSlide);
     sync?.publishState({
       slideIndex: deck.getIndices().h,
-      slideNumber: event.currentSlide?.dataset.slideNumber || "",
+      slideNumber: currentSlide?.dataset.slideNumber || "",
     });
     await installRenderedInspection(slidesElement, { deck: deckDefinition.id });
   });
@@ -288,6 +290,8 @@ export function renderDeckApp(container, deckDefinition, { embedded = false } = 
       slideNumber: event.currentSlide?.dataset.slideNumber || "",
     });
   });
+
+  deck.initialize();
 
   sync?.onCommand((message) => {
     if (message?.type !== "goto" || typeof message.slideIndex !== "number") return;

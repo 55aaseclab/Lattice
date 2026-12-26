@@ -3,6 +3,7 @@ import { defaultPalette, palettes } from '@55aaseclab/lattice-runtime/themes/sim
 import { deckLocale, t } from '../../packages/runtime/src/renderer/locale.js';
 import { installProjectionStyles } from '../business/compiler.mjs';
 import { canEdit, loadProjection, readSnapshot, report } from './document.js';
+import { invoke } from './bridge.js';
 import { createDelivery } from './delivery.js';
 import './portal.css';
 
@@ -33,6 +34,38 @@ function legacyDocument(root, source) {
   root.replaceChildren(article);
 }
 
+function followPreviews({ baseline, revision, select, open }) {
+  let active = true;
+  let timer;
+  let lastJobId;
+  window.addEventListener('pagehide', event => {
+    if (event.persisted) return;
+    active = false;
+    clearTimeout(timer);
+  });
+
+  async function check() {
+    try {
+      if (document.hidden) return;
+      const { body } = await invoke('get_preview_reference');
+      const next = body.preview;
+      if (!active || !next || next.jobId === lastJobId) return;
+      lastJobId = next.jobId;
+      if (body.revision === revision) select(next.slideId);
+      else open(next.slideId);
+    } catch {
+      // The document remains usable while the preview service is unavailable.
+    } finally {
+      if (active) timer = setTimeout(check, 4000);
+    }
+  }
+
+  baseline.then(({ body }) => {
+    lastJobId = body.preview?.jobId;
+    if (active) timer = setTimeout(check, 4000);
+  });
+}
+
 export async function openBitOSPortal(root) {
   document.documentElement.lang = deckLocale();
   const status = document.createElement('p');
@@ -50,7 +83,10 @@ export async function openBitOSPortal(root) {
   const presenting = params.get('present') === '1';
   const presenter = presenting && params.get('presenter') === '1';
   const editing = !presenting && params.get('edit') === '1';
-  const previewUrl = revision => documentUrl(fileId, { revision });
+  const slideId = params.get('slide');
+  const previewUrl = (id = slideId) => documentUrl(fileId, { slide: id });
+  const watchPreviews = !editing && !presenting && !params.has('revision');
+  const baseline = watchPreviews ? invoke('get_preview_reference').catch(() => ({ body: {} })) : null;
 
   try {
     const result = await readSnapshot(editing ? undefined : params.get('revision'), { includeNotes: !presenting || presenter });
@@ -65,7 +101,7 @@ export async function openBitOSPortal(root) {
 
     if (editing && canEdit(result)) {
       const { openEditor } = await import('./editor.js');
-      await openEditor(root, result, deck, previewUrl);
+      await openEditor(root, result, deck, previewUrl, slideId);
       return;
     }
 
@@ -92,7 +128,7 @@ export async function openBitOSPortal(root) {
       }) };
       const back = document.createElement('a');
       back.className = 'app-menu-link bitos-presentation-back';
-      back.href = previewUrl(revision);
+      back.href = previewUrl();
       back.textContent = t('Back to preview', '返回预览');
       root.replaceChildren(mount, back);
     }
@@ -107,13 +143,25 @@ export async function openBitOSPortal(root) {
       v2Decks,
       embedded: {
         deckId: deck.id,
-        editHref: canEdit(result) ? documentUrl(fileId, { edit: '1' }) : null,
+        slideId,
+        editHref: canEdit(result) ? documentUrl(fileId, { edit: '1', slide: currentSlide() }) : null,
         present,
         presenter: actions.includes('notes') ? () => present(true) : null,
         preview: canPreview ? () => delivery('preview', currentSlide()) : null,
         export: delivery,
       },
     });
+    if (baseline && canPreview) {
+      followPreviews({
+        baseline,
+        revision,
+        select: id => {
+          const index = deck.slideDefinitions.findIndex(slide => slide.id === id);
+          if (index >= 0) window.__latticeReveal?.slide(index);
+        },
+        open: id => location.replace(documentUrl(fileId, { slide: id })),
+      });
+    }
   } catch (error) {
     status.textContent = report(error);
     const retry = document.createElement('button');

@@ -182,6 +182,16 @@ export class SlidesStore {
     if (operation === 'list_assets') return { resourceId: document.deckId, revision: document.revision, ...paginate(document.assets.map(a => clone(a)), request.input) };
     if (operation === 'list_revisions') return { resourceId: document.deckId, ...paginate((state.versions[document.deckId] || []).slice().reverse().map(v => ({ revision: v.revision, createdAt: v.createdAt, operation: v.operation, slideCount: slidesOf(v.document).length, model: v.document.schema || 'slides.document.v1', provenance: v.provenance || null })), request.input) };
     if (operation === 'get_links') { if (request.input.view === 'presenter') requireActions(claims, ['notes']); return { resourceId: document.deckId, revision: document.revision, url: `/apps/slides/?deck=${encodeURIComponent(`${claims.spaceId}:${document.deckId}`)}&slidesSpace=${encodeURIComponent(claims.spaceId)}&slidesResource=${encodeURIComponent(document.deckId)}&revision=${document.revision}${request.input.view === 'presenter' ? '&presenter=1' : request.input.view === 'present' ? '&present=1' : ''}` }; }
+    if (operation === 'get_preview_reference') {
+      requireActions(claims, ['read', 'render']);
+      const job = Object.values(state.jobs).findLast(job => job.deckId === document.deckId
+        && job.userId === claims.userId && job.kind === 'preview' && job.status === 'succeeded'
+        && job.document.revision === document.revision && job.artifacts?.length);
+      const artifact = job?.artifacts[0];
+      const slideId = artifact?.slideId ?? artifact?.fileName?.match(/^([a-z0-9][a-z0-9-]{0,79})\.png$/)?.[1];
+      const preview = slideId && slideIds(document).includes(slideId) ? { jobId: job.id, slideId } : null;
+      return { resourceId: document.deckId, revision: document.revision, preview };
+    }
     if (operation === 'get_job') { const job = this.job(state, request, claims); return this.jobView(job); }
     if (operation === 'get_artifact') return this.artifact(state, request, claims);
     fail(400, 'UNKNOWN_OPERATION');
@@ -380,7 +390,7 @@ export class SlidesStore {
         for (const item of result.artifacts || []) {
           const {blob,byteLength} = await this.artifactBlob(item), id = randomUUID();
           const nativePath = typeof item.nativePath === 'string' && item.nativePath.length <= 1000 && /^[A-Za-z0-9._/-]+$/.test(item.nativePath) && !item.nativePath.startsWith('/') && !item.nativePath.split('/').includes('..') ? item.nativePath : undefined;
-          const artifact = { artifactId:id,deckId:job.deckId,jobId,format:item.format,mimeType:item.mimeType,fileName:String(item.fileName || `slides.${item.format}`).replace(/[^A-Za-z0-9_.-]/g,'_'),byteLength,sha256:blob,blob,createdAt:new Date(this.now()).toISOString(),fidelityWarnings:result.fidelityWarnings || [],...(nativePath?{nativePath}:{}),...(item.role?{role:item.role}:{}) };
+          const artifact = { artifactId:id,deckId:job.deckId,jobId,format:item.format,mimeType:item.mimeType,fileName:String(item.fileName || `slides.${item.format}`).replace(/[^A-Za-z0-9_.-]/g,'_'),byteLength,sha256:blob,blob,createdAt:new Date(this.now()).toISOString(),fidelityWarnings:result.fidelityWarnings || [],...(nativePath?{nativePath}:{}),...(item.slideId?{slideId:item.slideId}:{}),...(item.role?{role:item.role}:{}) };
           state.artifacts[id] = artifact; current.artifacts.push({...artifact,blob:undefined});
         }
         if (result.report !== undefined) current.report = clone(result.report);

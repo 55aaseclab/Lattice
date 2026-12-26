@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { setTimeout as wait } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -15,6 +16,12 @@ test('BitOS signatures bind tool, team, file and content while native revisions 
   const business = new BusinessService({
     key, spaces: { 'team-one': join(directory, 'one.sqlite'), 'team-two': join(directory, 'two.sqlite') },
     now: () => now,
+    renderer: async ({ options }) => ({
+      artifacts: options.slideIds.map(slideId => ({
+        buffer: Buffer.from('synthetic preview'), mimeType: 'image/png', format: 'png',
+        fileName: `${slideId}.png`, slideId,
+      })),
+    }),
   });
   const server = createBitOSServer({ business });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -302,4 +309,37 @@ test('BitOS signatures bind tool, team, file and content while native revisions 
   assert.equal(rendered.durationFrames, 30);
   assert.match(rendered.html, /<h1>Community Garden<\/h1>/);
   assert.match(rendered.html, /New member training/);
+
+  const renderActions = ['read', 'render'];
+  const requested = { slideIds: [overviewId], width: '960' };
+  const renderOptions = layoutRequest('3', 'preview-overview');
+  assert.equal((await invoke('get_preview_reference', ['read'], {}, layoutBinding)).status, 403);
+  assert.equal((await invoke('get_preview_reference', renderActions, {}, layoutBinding)).body.preview, null);
+  const started = await invoke('preview', renderActions, requested, renderOptions);
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  const reference = { jobId: started.body.jobId };
+  let job;
+  for (let attempt = 0; attempt < 50; attempt++) {
+    job = (await invoke('get_job', renderActions, reference, layoutBinding)).body;
+    if (!['queued', 'running'].includes(job.status)) break;
+    await wait(20);
+  }
+  assert.equal(job.status, 'succeeded', JSON.stringify(job));
+  const previewPath = `/doc/${layoutBinding.fileId}?latticeSlide=${overviewId}`;
+  assert.equal(job.previewPath, previewPath);
+  assert.equal(job.artifacts[0].previewPath, previewPath);
+  assert.equal(job.artifacts[0].slideId, overviewId);
+  const latest = await invoke('get_preview_reference', renderActions, {}, layoutBinding);
+  assert.deepEqual(latest.body.preview, { ...reference, slideId: overviewId, previewPath });
+  const anotherUser = await invoke('get_preview_reference', renderActions, {}, layoutBinding, { userId: 'person-two' });
+  assert.equal(anotherUser.body.preview, null);
+
+  const newRevision = await invoke('apply_edits', updateActions, {
+    operations: [{ kind: 'set_content_field', slideId: overviewId, fieldPath: ['title'], value: 'New garden plan' }],
+  }, layoutRequest('3', 'update-after-preview'));
+  assert.equal(newRevision.body.revision, '4');
+  const afterEdit = await invoke('get_preview_reference', renderActions, {}, layoutBinding);
+  assert.equal(afterEdit.body.revision, '4');
+  assert.equal(afterEdit.body.preview, null);
+
 });

@@ -50,13 +50,13 @@ function textLeaves(value, path, result = []) {
   return result;
 }
 
-function editor(root, initial, initialDeck, initialActions, initialGuidance, previewUrl) {
+function editor(root, initial, initialDeck, initialActions, initialGuidance, previewUrl, initialSlideId) {
   let { document: source, revision } = initial;
   let deck = initialDeck;
   let actions = initialActions;
   let guidance = initialGuidance;
   let draft = structuredClone(source);
-  let slideId = draft.content.slides[0].id;
+  let slideId = draft.content.slides.find(slide => slide.id === initialSlideId)?.id ?? draft.content.slides[0].id;
   let runtime;
   let busy = false;
   let conflict = false;
@@ -68,8 +68,8 @@ function editor(root, initial, initialDeck, initialActions, initialGuidance, pre
   const revisionLabel = element('span', 'editor-revision');
   const toolbar = element('div', 'editor-toolbar');
   const saveButton = button(t('Save', '保存'), save, 'editor-primary');
-  const previewButton = button(t('Back to preview', '返回预览'), () => location.assign(previewUrl(revision)));
-  const discardButton = button(t('Discard changes', '放弃改动'), () => location.assign(previewUrl()));
+  const previewButton = button(t('Back to preview', '返回预览'), () => location.assign(previewUrl(slideId)));
+  const discardButton = button(t('Discard changes', '放弃改动'), () => location.assign(previewUrl(slideId)));
   toolbar.append(discardButton, previewButton, saveButton);
   header.append(revisionLabel, toolbar);
 
@@ -386,8 +386,8 @@ async function getGuidance(result) {
   return body.revision === result.body.revision ? body : undefined;
 }
 
-export async function openEditor(root, result, deck, previewUrl) {
+export async function openEditor(root, result, deck, previewUrl, slideId) {
   const guidance = await getGuidance(result);
   applyPalette(root, deck);
-  editor(root, result.body, deck, result.actions, guidance, previewUrl);
+  editor(root, result.body, deck, result.actions, guidance, previewUrl, slideId);
 }
